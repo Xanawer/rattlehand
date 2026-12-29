@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs a command in the build container on a remote x86-64 Linux host, on a copy of this checkout.
 #
-#   RATTLEHAND_HOST=user@host scripts/box.sh setup               build the image (once)
+#   RATTLEHAND_HOST=user@host scripts/box.sh setup               build the images (once)
 #   RATTLEHAND_HOST=user@host scripts/box.sh sync                copy the checkout there
 #   RATTLEHAND_HOST=user@host scripts/box.sh run DIR COMMAND..   run COMMAND in DIR of the copy
 #
@@ -12,14 +12,16 @@
 # between the container's own processes, so nothing in it can `kill`. The image has no setuid file instead.
 set -euo pipefail
 host=${RATTLEHAND_HOST:?set RATTLEHAND_HOST to an ssh destination}
-image=localhost/rattlehand-build:preview4
+# rattlehand-test has Python packages too, for the comparisons with Freehand.
+image=localhost/rattlehand-${BOX_IMAGE:-build}:preview4
 base=/var/lib/rattlehand
 here=$(cd "$(dirname "$0")/.." && pwd)
 case ${1:?setup, sync or run} in
   setup)
     ssh "$host" "install -d -o 10001 -g 10001 $base $base/work $base/cache && install -d $base/image"
     rsync -a "$here/container/" "$host:$base/image/"
-    ssh "$host" "podman build --network=host -q -t $image $base/image"
+    ssh "$host" "podman build --network=host -q -t localhost/rattlehand-build:preview4 $base/image && \
+      podman build --network=host -q -t localhost/rattlehand-test:preview4 $base/image/test"
     ;;
   sync)
     rsync -a --delete --chown=10001:10001 --exclude=.git --exclude=target "$here/" "$host:$base/work/"

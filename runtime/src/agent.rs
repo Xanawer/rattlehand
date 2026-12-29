@@ -1692,7 +1692,9 @@ impl Agent {
             }
         }
         if error.code.as_deref() == Some(errors::USAGE_LIMIT_CODE) {
-            return Ok(Some(("stopped_usage_limit", "Usage limit reached on your ChatGPT plan.".into())));
+            let text = "Usage limit reached on your ChatGPT plan (or on Freehand's share of it). Manage usage: \
+                        https://chatgpt.com/settings/usage";
+            return Ok(Some(("stopped_usage_limit", text.into())));
         }
         let pattern = concat!(
             r"(?i)context (length|window)|maximum context|prompt is too long|input token count.*exceeds|",

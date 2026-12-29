@@ -8,8 +8,8 @@ Work in progress. [PLAN.md](PLAN.md) has the criteria.
 |---|---|
 | JSON (`json/`) | The writer is proved. The reader isn't yet. Both give the same as Python's `json` on 100,000 random texts. |
 | Providers, images, prices, compaction, call trace (`runtime/`) | Give the same as Freehand 0.2.1 on 9,988 cases for each of two seeds, against a stand-in for the transport |
-| The agent on OpenAI's Responses API | Does the same as Freehand 0.2.1 in 106 of 107 scripted cases with 273 requests; in the last one, Freehand crashes. `tests/oracle.py` runs both programs and compares every request, file and trace. |
-| The agent on Anthropic's API and on Chat Completions | Written, not compared yet |
+| The agent (`runtime/`, `cli/`) on OpenAI's Responses API, Anthropic's Messages API and Chat Completions | Does the same as Freehand 0.2.1 in 216 of 218 scripted cases with 604 requests. In the other two, Freehand fails and Rattlehand goes on. `tests/oracle.py` runs both programs and compares every request, file and trace. |
+| Freehand's own tests, run on Rattlehand | Of the 85 that start the agent as a program, 79 pass. The other six want Freehand's version number, its Python file or a sign-in. |
 | The four proofs that are left | Not started |
 
 `tests/oracle.py` masks times, IDs and the version, and has a list of the few texts that differ on purpose.
@@ -35,5 +35,9 @@ most of the agent's loop, and what Freehand 0.2.1 does differently.
 - What goes wrong on the network is told in the words of `curl`.
 - The numbers in `config.json` are read before the first request, so a wrong one ends the run before it costs
   anything. Freehand fails where it first uses one.
+- When Anthropic's service reports an overload in the middle of an answer, Rattlehand asks again, as both do when it
+  comes as a status. Freehand ends the run.
+- A transcript from Anthropic's API keeps the order in which the service sent the fields of a block. Freehand has the
+  order of Anthropic's package.
 - A tool call with half a surrogate pair in its command runs, with U+FFFD in its place. Freehand's program crashes.
 - After a crash, `last_error.txt` has the error without a stack trace.

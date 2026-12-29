@@ -1,0 +1,8 @@
+# The build container with the packages that the comparisons with Python's Freehand need, pinned by hash.
+FROM localhost/rattlehand-build:preview4
+USER root
+COPY requirements.txt /tmp/requirements.txt
+RUN python3 -m pip install --no-cache-dir --only-binary :all: --require-hashes --root-user-action=ignore \
+      -r /tmp/requirements.txt \
+ && rm /tmp/requirements.txt
+USER 10001:10001

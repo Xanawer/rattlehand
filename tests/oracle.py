@@ -48,13 +48,18 @@ KNOWN = [
     # There is one program without options for these, and no /model.
     (r'with --api-key-env \(or (\\?)"api_key_env\1" in config\.json\)', r'in \1"api_key_env\1" (config.json)'),
     ("Pick another model with /model, or", "Pick another model, or"),
+    (", or save a new one with `freehand login`", ""),
     # `curl` has its own words, and fewer classes, for what goes wrong on the network.
     ("RemoteDisconnected: Remote end closed connection without response", "Empty reply from server"),
     ("Remote end closed connection without response", "Empty reply from server"),
     (r"<urlopen error \[Errno 111\] Connection refused>",
      "Failed to connect to 127.0.0.1 port 1 after <n> ms: Couldn't connect to server"),
     (r"<urlopen error \[Errno -\d\] [\w ]+>", "Could not resolve host: api.openai.com"),
-    ('"error_type":"RemoteDisconnected"', '"error_type":"URLError"'),
+    (r'("error_type": ?)"(?:RemoteDisconnected|ConnectionError)"', r'\1"URLError"'),
+    (r"(?:ConnectionError: )?Anthropic API connection failed: Connection error\. \(Server disconnected without sending "
+     r"a response\.\)", "Empty reply from server"),
+    # A warning of Anthropic's package.
+    (r"(?m)^.*DeprecationWarning: The model .*\n.*\n.*\n", ""),
     # It has fewer providers and no sign-ins.
     (r"ValueError: (unknown provider .*), copilot", r"\1"),
     (r'"auth": "auto \| chatgpt \| .*"', '"auth": "auto | api_key | none: auto and api_key send the API key from '
@@ -72,10 +77,11 @@ KNOWN = [
 
 # ---- the model server ------------------------------------------------------------------------------------------------ #
 class Server:
-    """Answers request k with script[k](handler, body, k) and keeps each request as it was received."""
+    """Answers request k with script[k](handler, body, k) and keeps each request as it was received. A request that
+    only refreshes Claude's prompt cache gets `refresh` and does not count for the script."""
 
     def __init__(self):
-        self.script, self.requests = [], []
+        self.script, self.requests, self.refresh, self.refreshed = [], [], None, 0
         self.lock = threading.Lock()
         server = self
 
@@ -85,12 +91,17 @@ class Server:
 
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                body = json.loads(raw)
                 with server.lock:
-                    k = len(server.requests)
+                    k = len(server.requests) - server.refreshed
                     server.requests.append((self.path, dict(self.headers), raw))
-                    step = server.script[k] if k < len(server.script) else ok(say("script exhausted"))
+                    if body.get("max_tokens") == 0:
+                        server.refreshed += 1
+                        step = server.refresh or refreshed(5, 0, 995)
+                    else:
+                        step = server.script[k] if k < len(server.script) else fail(400, "the script is exhausted")
                 try:
-                    step(self, json.loads(raw), k)
+                    step(self, body, k)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
 
@@ -99,7 +110,7 @@ class Server:
         threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
 
     def play(self, *script):
-        self.script, self.requests = list(script), []
+        self.script, self.requests, self.refresh, self.refreshed = list(script), [], None, 0
 
     def close(self):
         self.httpd.shutdown()
@@ -174,6 +185,93 @@ def hang_up(handler, body, k):
     handler.connection.shutdown(2)
 
 
+def claude(*blocks, stop=None, details=None, cut=False, usage=(100, 50, 850)):
+    """An answer of the Messages API. With `cut`, the stream ends early without an error."""
+    def step(handler, body, k):
+        reason = stop or ("tool_use" if any(block["type"] == "tool_use" for block in blocks) else "end_turn")
+        counts = dict(zip(("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"), usage))
+        sent = [{"type": "message_start", "message": {
+            "id": "msg_1", "type": "message", "role": "assistant", "model": body["model"], "content": [],
+            "stop_reason": None, "stop_sequence": None, "usage": {**counts, "output_tokens": 1}}}, {"type": "ping"}]
+        for i, block in enumerate(blocks):
+            kind = block["type"]
+            empty, parts = {
+                "text": ({"text": ""}, [{"type": "text_delta", "text": block.get("text")}]),
+                "thinking": ({"thinking": "", "signature": ""},
+                             [{"type": "thinking_delta", "thinking": block.get("thinking")},
+                              {"type": "signature_delta", "signature": block.get("signature")}]),
+                "tool_use": ({"id": block.get("id"), "name": block.get("name"), "input": {}},
+                             [{"type": "input_json_delta", "partial_json": part}
+                              for part in ("", *re.findall("(?s).{1,9}", json.dumps(block.get("input"))))]),
+                "redacted_thinking": ({"data": block.get("data")}, []),
+            }[kind]
+            sent.append({"type": "content_block_start", "index": i, "content_block": {"type": kind, **empty}})
+            sent += [{"type": "content_block_delta", "index": i, "delta": part} for part in parts
+                     if not (cut and part["type"] == "signature_delta")]
+            sent.append({"type": "content_block_stop", "index": i})
+        if not cut:
+            sent += [{"type": "message_delta", "usage": {"output_tokens": 40}, "delta": {
+                "stop_reason": reason, "stop_sequence": None, **({"stop_details": details} if details else {})}},
+                {"type": "message_stop"}]
+        stream(handler, sent)
+    return step
+
+
+def refreshed(new, written, read):
+    def step(handler, body, k):
+        send(handler, 200, json.dumps({
+            "id": "msg_k", "type": "message", "role": "assistant", "model": body["model"], "content": [],
+            "stop_reason": "max_tokens", "stop_sequence": None,
+            "usage": {"input_tokens": new, "cache_creation_input_tokens": written, "cache_read_input_tokens": read,
+                      "output_tokens": 0}}).encode())
+    return step
+
+
+def text(words):
+    return {"type": "text", "text": words}
+
+
+def thinking(words, signature="sig"):
+    return {"type": "thinking", "thinking": words, "signature": signature}
+
+
+def use(k, command, **args):
+    return {"type": "tool_use", "id": f"toolu_{k}", "name": "bash", "input": {"command": command, **args}}
+
+
+def chat(content=None, *calls, whole=False, finish=None, usage=None, done=True, **more):
+    """An answer of a Chat Completions service. `more` is further fields of the message, such as reasoning."""
+    def step(handler, body, k):
+        reason = finish or ("tool_calls" if calls else "stop")
+        counts = {"prompt_tokens": 1000 + k, "completion_tokens": 30, "prompt_tokens_details": {"cached_tokens": 800},
+                  "completion_tokens_details": {"reasoning_tokens": 5}, **(usage or {})}
+        if whole:
+            message = {"role": "assistant", "content": content, **({"tool_calls": list(calls)} if calls else {}), **more}
+            return send(handler, 200, json.dumps({"model": body["model"], "usage": counts, "choices": [
+                {"index": 0, "message": message, "finish_reason": reason}]}).encode())
+        deltas = [{name: value} for name, value in more.items()]
+        deltas += [{"role": "assistant", "content": part} for part in re.findall("(?s).{1,20}", content or "")]
+        for i, one in enumerate(calls):
+            words = one["function"]["arguments"]
+            deltas.append({"tool_calls": [{**one, "index": i, "function": {**one["function"], "arguments": words[:5]}}]})
+            deltas.append({"tool_calls": [{"index": i, "function": {"arguments": words[5:]}}]})
+        chunks = [{"choices": [{"index": 0, "delta": delta}]} for delta in deltas]
+        chunks += [{"choices": [{"index": 0, "delta": {}, "finish_reason": reason}]},
+                   {"choices": [], "usage": counts, "model": body["model"]}] if done else []
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        handler.end_headers()
+        for chunk in [*map(json.dumps, chunks), *(["[DONE]"] if done else [])]:
+            handler.wfile.write(f": keep-alive\n\ndata: {chunk}\n\n".encode())
+            handler.wfile.flush()
+    return step
+
+
+def ask(k, command, **args):
+    return {"id": f"call_{k}", "type": "function",
+            "function": {"name": "bash", "arguments": json.dumps({"command": command, **args})}}
+
+
 def bash(k, command, **args):
     return {"type": "function_call", "id": f"fc_{k}", "call_id": f"call_{k}", "name": "bash",
             "arguments": json.dumps({"command": command, **args})}
@@ -193,11 +291,13 @@ class Side:
         self.url, self.seen = server.url, {}
         self.h, self.work, self.home = base / "session", base / "work", base / "home"
         self.runs = 0
+        self.claude = False         # the session is on Anthropic's API
         self.offline = False        # the requests never reach the server
         self.apart = False          # Python itself fails here: Rattlehand only has to go on to the end
 
     def session(self, *script, task="Create hello.txt containing hello.\n", **config):
         self.server.play(*script)
+        self.claude = config.get("provider") == "anthropic"
         for folder in (self.h, self.work, self.home):
             folder.mkdir(parents=True)
         (self.home / ".freehand").mkdir(mode=0o700)
@@ -285,9 +385,26 @@ class Side:
                 text = re.sub(pattern, put, text)
             return text
 
+        def alike(text):
+            """Anthropic's package writes the fields of a block in an order of its own, and Rattlehand as they came."""
+            if not self.claude:
+                return text
+            try:
+                return json.dumps(json.loads(text), sort_keys=True, ensure_ascii=False)
+            except ValueError:
+                return "\n".join(line if line[:1] != "{" else json.dumps(json.loads(line), sort_keys=True,
+                                                                         ensure_ascii=False)
+                                 for line in text.split("\n")) if text[:1] == "{" else text
+
         seen = {name: mask(text) for name, text in self.seen.items()}
         for k, (path, headers, raw) in enumerate(self.server.requests):
             headers = {name.lower(): value for name, value in headers.items()}
+            if "anthropic-version" in headers:
+                # Python uses Anthropic's own package, which has headers, a path and a spelling of its own.
+                path = path.replace("?beta=true", "")
+                headers = {name: value for name, value in headers.items()
+                           if name in ("x-api-key", "authorization", "content-type") or name.startswith("anthropic-")}
+                raw = json.dumps(json.loads(raw), sort_keys=True).encode()
             seen[f"request {k} headers"] = mask(path + "\n" + "\n".join(
                 f"{name}: {'<length>' if name == 'content-length' else value}"
                 for name, value in sorted(headers.items())))
@@ -302,22 +419,22 @@ class Side:
             elif path.is_file():
                 data = path.read_bytes()
                 try:
-                    kind += mask(data.decode())
+                    kind += mask(alike(data.decode()))
                 except UnicodeDecodeError:
                     kind += f"{len(data)} bytes, sha256 {hashlib.sha256(data).hexdigest()}"
             else:
                 kind += "folder"
             seen[mask(name)] = kind
         if reader.requests:
-            whole = {h: mask(json.dumps(value, ensure_ascii=False)) for h, value in reader.blobs.items()}
+            whole = {h: mask(alike(json.dumps(value, ensure_ascii=False))) for h, value in reader.blobs.items()}
             sent = {hashlib.sha256(raw).hexdigest() for _, _, raw in self.server.requests}
             for n, record in reader.requests.items():
                 if not reader.check(n):
                     wrong.append(f"trace request {n} does not match its hash")
-                if record["sha"] not in sent and not self.offline:
+                if record["sha"] not in sent and record["key"] != "messages" and not self.offline:
                     wrong.append(f"trace request {n} is not what the server received")
             text = (trace / "requests.jsonl").read_text()
-            lines = [re.sub(r'"([0-9a-f]{64})"', lambda m: whole.get(m[1], '"<sha>"'), mask(line))
+            lines = [re.sub(r'"([0-9a-f]{64})"', lambda m: whole.get(m[1], '"<sha>"'), mask(alike(line)))
                      for line in text.splitlines()]
             seen["trace"] = "\n".join(lines)
             seen["trace blobs"] = "\n".join(whole[json.loads(line)["h"]]
@@ -703,6 +820,250 @@ def interrupted_during_a_command(t):
     process.send_signal(signal.SIGINT)
     t.finish(process)
     t.run()
+
+
+# The same on Anthropic's Messages API and on Chat Completions.
+CLAUDE = {"provider": "anthropic", "model": "claude-opus-5-5", "api_key_env": "TEST_KEY"}
+CHAT = {"provider": "openai-chat", "model": "some-model"}
+APIS = {"claude": CLAUDE, "chat": CHAT}
+
+
+def answers(api, words=None, *commands, **more):
+    """An answer in the API's form. A command is a string, or a pair with other arguments."""
+    pairs = [(one, {}) if isinstance(one, str) else one for one in commands]
+    start = more.pop("first", 1)
+    if api == "claude":
+        blocks = [thinking("Let me see.", f"sig{start}"), *([text(words)] if words else [])]
+        return claude(*blocks, *[use(start + i, command, **args) for i, (command, args) in enumerate(pairs)], **more)
+    return chat(words, *[ask(start + i, command, **args) for i, (command, args) in enumerate(pairs)], **more)
+
+
+def both(**variants):
+    """A case for each of the two APIs, and for each keyword if there are any."""
+    def register(function):
+        for api in APIS:
+            for name, args in (variants or {"": ()}).items():
+                label = f"{function.__name__}[{api}{'-' * bool(name)}{name}]"
+                CASES[label] = lambda t, api=api, args=args: function(t, api, *args)
+        return function
+    return register
+
+
+@both()
+def conversation(t, api):
+    t.session(answers(api, "Größe 😀", "echo one; exit 3", "echo two >&2"),
+              answers(api, None, ("sleep 30", {"timeout_s": 1}), first=3),
+              answers(api, "half", "echo three", first=4), answers(api, "all done"), answers(api, "more"), **APIS[api])
+    t.run(TEST_KEY="k-1")
+    t.run(TEST_KEY="k-1")
+
+
+@both()
+def turns_then_resume(t, api):
+    t.session(*[answers(api, None, f"echo {k}", first=k) for k in range(1, 5)], answers(api, "done"), max_turns=2,
+              **APIS[api])
+    for _ in range(3):
+        t.run(TEST_KEY="k-1")
+
+
+@both(shorten=("t['items'][0]['content'] = 'short'",), no_call=("del t['items'][1]",),
+      no_result=("t['items'] = [i for i in t['items'] if i.get('role') != 'tool' and 'tool_result' not in json.dumps(i)]",),
+      empty=("t['items'] = []",), foreign=("t['items'].append({'type': 'message', 'role': 'user', 'content': "
+                                          "[{'type': 'input_text', 'text': 'a note'}]})",),
+      odd=("t['items'] += [{'role': 'user', 'content': []}, {'role': 'user', 'content': ''}, {'role': 'user'}, {}]",),
+      system=("t['items'] += [{'role': 'system', 'content': 'be brief'}, {'role': 'user', 'content': 'and go on'}]",))
+def edits(t, api, change):
+    t.session(answers(api, "first", "echo one"), answers(api, None, edit(change), first=2),
+              answers(api, None, "echo after", first=3), answers(api, "done"), **APIS[api])
+    t.run(TEST_KEY="k-1")
+
+
+def with_image(api, kind="native"):
+    data = "base64.b64encode(Path('img.png').read_bytes()).decode()"
+    source = f"{{'type': 'base64', 'media_type': 'image/png', 'data': {data}}}"
+    block = {("claude", "native"): f"{{'type': 'image', 'source': {source}}}",
+             ("chat", "native"): f"{{'type': 'image_url', 'image_url': {{'url': 'data:image/png;base64,' + {data}}}}}",
+             ("claude", "path"): "{'type': 'image', 'path': 'img.png'}",
+             ("chat", "path"): "{'type': 'image', 'path': 'img.png'}",
+             ("claude", "foreign"): f"{{'type': 'input_image', 'image_url': 'data:image/png;base64,' + {data}}}",
+             ("chat", "foreign"): f"{{'type': 'image', 'source': {source}}}"}[api, kind]
+    return edit("import base64", f"t['items'].append({{'role': 'user', 'content': [{{'type': 'text', 'text': 'see'}}, {block}]}})")
+
+
+@both(native=("native",), path=("path",), foreign=("foreign",))
+def viewed_image(t, api, kind):
+    t.session(answers(api, None, with_image(api, kind)), answers(api, None, "echo hi", first=2), answers(api, "seen"),
+              answers(api, "again"), **APIS[api])
+    (t.work / "img.png").write_bytes(PNG)
+    t.run(TEST_KEY="k-1")
+    t.run(TEST_KEY="k-1")
+
+
+REJECTIONS = {"image": "messages.2.content.1.image.source.base64: The image data is invalid. Could not process image",
+              "edit": "messages.2: `tool_use` ids were found without `tool_result` blocks",
+              "thinking": "messages.1.content.0: Invalid `signature` in `thinking` block",
+              "effort": "This model does not support the effort parameter.",
+              "too_long": "prompt is too long: 210000 tokens > 200000 maximum"}
+
+
+@both(**{name: (words,) for name, words in REJECTIONS.items()})
+def rejected_request(t, api, words):
+    error = {"message": words, "type": "invalid_request_error"}
+    t.session(answers(api, None, with_image(api)), fail(400, {"type": "error", "error": error}),
+              answers(api, None, "echo hi", first=2), fail(400, {"type": "error", "error": error}),
+              answers(api, "recovered"), answers(api, "again"), **APIS[api])
+    (t.work / "img.png").write_bytes(PNG)
+    t.run(TEST_KEY="k-1")
+
+
+@both(server_error=(500, "api_error"), overloaded=(529, "overloaded_error"), limited=(429, "rate_limit_error"))
+def failure_then_success(t, api, status, kind):
+    error = fail(status, {"type": "error", "error": {"type": kind, "message": "Try again"}}, Retry_After="0")
+    t.session(answers(api, None, "echo hi"), error, answers(api, "ok"), **APIS[api])
+    t.run(TEST_KEY="k-1")
+
+
+@both(unauthorized=(401, "authentication_error"), forbidden=(403, "permission_error"), missing=(404, "not_found_error"),
+      too_large=(413, "request_too_large"), limited=(429, "rate_limit_error"), overloaded=(529, "overloaded_error"))
+def failure_that_lasts(t, api, status, kind):
+    error = fail(status, {"type": "error", "error": {"type": kind, "message": "It is so"}}, Retry_After="0")
+    t.session(answers(api, None, "echo hi"), *[error] * 9, request_max_retries=1, stream_max_retries=1, **APIS[api])
+    t.run(TEST_KEY="k-1")
+
+
+@both()
+def error_inside_the_stream(t, api):
+    # Python ends the run at one from Claude, since Anthropic's package gives it the status 200. Rattlehand tries again,
+    # as both do when the same error comes as a status.
+    t.apart = api == "claude"
+    error = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded", "code": "overloaded"}}
+    t.session(answers(api, None, "echo hi"), events(error), answers(api, "ok"), **APIS[api])
+    t.run(TEST_KEY="k-1")
+
+
+@cases(claude=(CLAUDE, claude(thinking("Hm"), text("half an ans"), cut=True)),
+       chat=(CHAT, chat("half an answer", done=False)))
+def stream_that_ends_early(t, api, early):
+    name = "claude" if api is CLAUDE else "chat"
+    t.session(answers(name, None, "echo hi"), early, answers(name, "ok"), **api)
+    t.run(TEST_KEY="k-1")
+
+
+@both()
+def dropped(t, api):
+    t.session(answers(api, None, "echo hi"), hang_up, answers(api, "ok"), **APIS[api])
+    t.run(TEST_KEY="k-1")
+
+
+@both()
+def killed_and_resumed(t, api):
+    t.session(answers(api, None, "touch begun; sleep 2", "echo second"), answers(api, "ok"), **APIS[api])
+    process = t.start(TEST_KEY="k-1")
+    t.wait_for((t.work / "begun").exists)
+    process.kill()
+    t.finish(process)
+    t.run(TEST_KEY="k-1")
+
+
+@both()
+def compacted(t, api):
+    size = lambda n: {"usage": (n, 0, 0) if api == "claude" else {"prompt_tokens": n}}
+    t.session(answers(api, None, "seq 1 4000", **size(9000)), answers(api, None, "seq 1 4000", first=2, **size(19500)),
+              answers(api, "## Goal\nCount.", **size(15000)), answers(api, None, "echo more", first=3, **size(5000)),
+              answers(api, "done"), context_window=30000,
+              compaction={"enabled": True, "reserve_tokens": 12000, "keep_recent_tokens": 2000}, **APIS[api])
+    t.run(TEST_KEY="k-1")
+
+
+@both(low=({"reasoning_effort": "low", "reasoning_summary": "auto"},), none=({"reasoning_effort": "none"},),
+      null=({"reasoning_effort": None},), capped=({"max_output_tokens": 5000},), quiet=({"status_line": False},),
+      one_by_one=({"parallel_tool_calls": False},), updates=({"progress_updates": True},),
+      whole=({"stream": False},), no_cache_key=({"prompt_cache_key": False},))
+def api_settings(t, api, config):
+    t.session(answers(api, None, "true"), answers(api, "ok"), **{**APIS[api], **config})
+    t.run(TEST_KEY="k-1")
+
+
+@cases(**{name: (name,) for name in ("claude-haiku-4-5", "claude-sonnet-5-6", "claude-fable-5-2", "claude-opus-4-5",
+                                     "claude-3-5-haiku-20241022", "gw-claude-opus-5-6", "other-model")})
+def claude_models(t, model):
+    t.session(claude(thinking("Hm"), use(1, "true")), claude(text("ok")), **{**CLAUDE, "model": model},
+              pricing_per_token=None)
+    t.run(TEST_KEY="k-1")
+
+
+@cases(**{name: (name,) for name in ("deepseek-reasoner", "gemini-3-pro", "mistral-large", "glm-5.2", "qwen3-max",
+                                     "kimi-k2-thinking", "gpt-6-astra", "anthropic/claude-opus-5.5", "grok-5")})
+def chat_models(t, model):
+    t.session(chat(None, {**ask(1, "true"), "extra_content": {"google": {"thought_signature": "abc"}}},
+                   reasoning_content="I think"), chat("so", ask(2, "true"), reasoning_content="and think"),
+              chat("ok", reasoning_details=[{"type": "reasoning.text", "text": "x"}]), **{**CHAT, "model": model},
+              pricing_per_token=None)
+    t.run(TEST_KEY="k-1")
+
+
+@cases(always=({"send_reasoning": True},), never=({"send_reasoning": False},),
+       extra=({"request_extra": {"reasoning": {"effort": "high"}, "temperature": 0.5, "n": None}},))
+def chat_settings(t, config):
+    t.session(chat("hm", ask(1, "true"), reasoning_content="I think"), chat("so", ask(2, "true"), reasoning="More"),
+              chat("ok"), **CHAT, **config)
+    t.run()
+
+
+@case
+def chat_without_a_stream(t):
+    t.session(chat(None, ask(1, "true"), whole=True), chat("ok", whole=True), **CHAT)
+    t.run()
+
+
+@case
+def chat_without_stream_options(t):
+    t.session(fail(400, {"error": {"message": "Unrecognized request argument supplied: stream_options"}}),
+              chat(None, ask(1, "true")), chat("ok"), **CHAT)
+    t.run()
+
+
+@case
+def chat_cut_by_the_length(t):
+    t.session(chat("half", finish="length"), chat(None, ask(1, "true"), finish="length"), chat("ok"), **CHAT)
+    t.run()
+
+
+@case
+def claude_refusal(t):
+    t.session(claude(use(1, "true")), claude(text("I can't"), stop="refusal", details={
+        "type": "refusal", "category": "cyber", "explanation": "Not this."}), claude(text("never")), **CLAUDE)
+    t.run(TEST_KEY="k-1")
+
+
+@case
+def claude_cut_by_the_length(t):
+    t.session(claude(text("half"), stop="max_tokens"), claude(use(1, "echo no"), stop="max_tokens"),
+              claude(text("ok")), **CLAUDE)
+    t.run(TEST_KEY="k-1")
+
+
+@case
+def claude_without_a_key(t):
+    t.session(claude(text("ok")), **CLAUDE)
+    t.run()
+
+
+@case
+def claude_odd_blocks(t):
+    t.session(claude({"type": "redacted_thinking", "data": "xyz"}, text("a"), text("b"), use(1, "true")),
+              claude(thinking("")), claude(), claude(text("ok")), **CLAUDE)
+    t.run(TEST_KEY="k-1")
+
+
+@cases(once=({"cache_keepalive_max": 1}, None), refused=({}, fail(400, {"type": "error", "error": {
+           "type": "invalid_request_error", "message": "max_tokens: 0 is not allowed"}})),
+       missed=({}, refreshed(0, 1000, 0)), off=({"cache_keepalive_s": 0}, None), too_dear=({"max_cost_usd": 0.005}, None))
+def claude_cache_refresh(t, config, answer):
+    t.session(claude(use(1, "sleep 1; echo ready")), claude(text("done")),
+              **{**CLAUDE, "cache_keepalive_s": 0.4, "pricing_per_token": {**PRICING, "cache_write": 1.25e-5}, **config})
+    t.server.refresh = answer
+    t.run(TEST_KEY="k-1")
 
 
 # ---- comparing ------------------------------------------------------------------------------------------------------- #
