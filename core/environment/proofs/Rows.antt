@@ -1,0 +1,99 @@
+-- The program matches with rows. `reach` says what a row means: some start that it marks can be completed by the parts
+-- that are left.
+
+use Rattle.rattlehand_core_environment.specs as specs
+from Rattle.rattlehand_core_environment.types use Among, Exactly, Given, Kept, Many, Name, One, Part, Source
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, not, refl, true, ℕ, ◌&&◌, ◌++◌, ◌+◌,
+    ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, has_some
+from native.List use drop_of_length-le, get_elem?
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub reach : (row : List Bool) (test : List ℕ → Bool) (name : List ℕ) → Bool
+reach [] _ _ = false
+reach (marked ∷ _) test [] = marked && test []
+reach (marked ∷ row) test (char ∷ rest) = (marked && test (char ∷ rest)) || reach row test rest
+
+abbrev pub unmarked : List ℕ → List Bool
+unmarked [] = []
+unmarked (_ ∷ rest) = false ∷ unmarked rest
+
+spread-length : (seen : Bool) (row : List Bool) → length (specs.spread seen row) ≡ length row
+spread-length seen [] = refl
+spread-length seen (before ∷ row) = grind (spread-length (seen || before) row)
+
+moved-length : (part : Part) (row : List Bool) (name : List ℕ) → length row ≡ length name + 1
+    → length (specs.moved part row name) ≡ length name
+moved-length part [] name fit = absurd (omega fit)
+moved-length part (_ ∷ _) [] fit = refl
+moved-length part (before ∷ row) (char ∷ rest) fit = grind (moved-length part row rest (omega fit))
+
+pub advanced-length : (part : Part) (row : List Bool) (name : List ℕ) → length row ≡ length name + 1
+    → length (specs.advanced part row name) ≡ length name + 1
+advanced-length Many row name fit = grind (spread-length false row, fit)
+advanced-length One row name fit = grind (moved-length One row name fit)
+advanced-length (Exactly wanted) row name fit = grind (moved-length (Exactly wanted) row name fit)
+advanced-length (Among other ranges) row name fit = grind (moved-length (Among other ranges) row name fit)
+
+spread-reach : (seen : Bool) (row : List Bool) (test : List ℕ → Bool) (name : List ℕ) → length row ≡ length name + 1
+    → reach (specs.spread seen row) test name ≡ ((seen && specs.some_end test name) || reach row (specs.some_end test) name)
+spread-reach seen [] test name fit = absurd (omega fit)
+spread-reach false (false ∷ row) test [] fit = refl
+spread-reach false (true ∷ row) test [] fit = grind
+spread-reach true (false ∷ row) test [] fit = grind
+spread-reach true (true ∷ row) test [] fit = grind
+spread-reach seen (before ∷ row) test (char ∷ rest) fit =
+    grind (spread-reach (seen || before) row test rest (omega fit))
+
+moved-reach : (part : Part) (first : Bool) (row : List Bool) (test : List ℕ → Bool) (name : List ℕ)
+    → length row ≡ length name + 1
+    → reach (first ∷ specs.moved part row name) test name
+      ≡ ((first && test name) || reach row (specs.one_more part test) name)
+moved-reach part first [] test name fit = absurd (omega fit)
+moved-reach part first (before ∷ row) test [] fit = grind
+moved-reach part first (before ∷ row) test (char ∷ rest) fit =
+    grind (moved-reach part (before && specs.fits part char) row test rest (omega fit))
+
+same-tests : (row : List Bool) (one other : List ℕ → Bool) (name : List ℕ)
+    → ((end : List ℕ) → one end ≡ other end) → reach row one name ≡ reach row other name
+same-tests [] one other name same = refl
+same-tests (marked ∷ row) one other [] same = ap (λ it. marked && it) (same [])
+same-tests (marked ∷ row) one other (char ∷ rest) same =
+    grind (same (char ∷ rest), same-tests row one other rest same)
+
+pub advanced-reach : (part : Part) (row : List Bool) (later : List Part) (name : List ℕ)
+    → length row ≡ length name + 1
+    → reach (specs.advanced part row name) (specs.matches later) name ≡ reach row (specs.matches (part ∷ later)) name
+advanced-reach Many row later name fit = spread-reach false row (specs.matches later) name fit
+advanced-reach One row later name fit = moved-reach One false row (specs.matches later) name fit
+advanced-reach (Exactly wanted) row later name fit = moved-reach (Exactly wanted) false row (specs.matches later) name fit
+advanced-reach (Among other ranges) row later name fit =
+    moved-reach (Among other ranges) false row (specs.matches later) name fit
+
+unmarked-reach : (test : List ℕ → Bool) (name : List ℕ) → reach (unmarked name) test name ≡ false
+unmarked-reach test [] = refl
+unmarked-reach test (char ∷ []) = refl
+unmarked-reach test (char ∷ next ∷ rest) = unmarked-reach test (next ∷ rest)
+
+pub first-reach : (test : List ℕ → Bool) (name : List ℕ) → reach (true ∷ unmarked name) test name ≡ test name
+first-reach test [] = refl
+first-reach test (char ∷ rest) = grind (unmarked-tail rest)
+  where
+    unmarked-tail : (end : List ℕ) → reach (false ∷ unmarked end) test end ≡ false
+    unmarked-tail [] = refl
+    unmarked-tail (next ∷ more) = unmarked-tail more
+
+pub unmarked-length : (name : List ℕ) → length (unmarked name) ≡ length name
+unmarked-length [] = refl
+unmarked-length (_ ∷ rest) = grind (unmarked-length rest)
+
+-- With no part left, only the whole name counts, and its mark is the last one.
+pub last-reach : (row : List Bool) (name : List ℕ) (mark : Bool) → length row ≡ length name + 1
+    → get_elem? row (length name) ≡ Some mark → reach row (specs.matches []) name ≡ mark
+last-reach [] name mark fit at = absurd (omega fit)
+last-reach (marked ∷ row) [] mark fit at = grind (at)
+last-reach (marked ∷ row) (char ∷ rest) mark fit at =
+    grind (last-reach row rest mark (omega fit) (grind (at)))

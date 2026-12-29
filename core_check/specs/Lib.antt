@@ -1,0 +1,13 @@
+-- The data of each event of the joined chunks as a JSON string, one to a line.
+
+from RattleGenerated.Prelude use List, [], ℕ, ◌++◌, ◌∷◌
+from Rattle.rattlehand_core_sse.types use Event
+use Rattle.rattlehand_json.specs as json
+use Rattle.rattlehand_core_sse.specs as sse
+
+abbrev pub lines : List Event → List ℕ
+lines [] = []
+lines (event ∷ rest) = json.quoted event.body ++ 10 ∷ lines rest
+
+abbrev pub transcript : List (List ℕ) → List ℕ
+transcript chunks = lines (sse.events (sse.joined chunks))

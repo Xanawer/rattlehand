@@ -1,0 +1,59 @@
+-- What it means to give every tool call a result.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.rattlehand_core_calls.types use Add, Keep, Shape, Step
+
+abbrev pub In : (id : List ℕ) (ids : List (List ℕ)) → Type 0
+In id [] = ⊥
+In id (one ∷ rest) = (one ≡ id) ⊎ In id rest
+
+abbrev pub same : (a b : List ℕ) → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (x ∷ a) (y ∷ b) = eqb x y && same a b
+
+abbrev pub has : (ids : List (List ℕ)) (id : List ℕ) → Bool
+has [] _ = false
+has (one ∷ rest) id = same one id || has rest id
+
+-- Those of `calls` that no result belongs to.
+abbrev pub unanswered : (results calls : List (List ℕ)) → List (List ℕ)
+unanswered _ [] = []
+unanswered results (call ∷ rest) = cond (has results call) [] (call ∷ []) ++ unanswered results rest
+
+abbrev pub calls : List Shape → List (List ℕ)
+calls [] = []
+calls (item ∷ rest) = item.calls ++ calls rest
+
+abbrev pub results : List Shape → List (List ℕ)
+results [] = []
+results (item ∷ rest) = item.results ++ results rest
+
+abbrev pub adding : List (List ℕ) → List Step
+adding [] = []
+adding (id ∷ rest) = Add (id ∷ rest) ∷ []
+
+-- The steps for the items from place `i` on, while the calls `waiting` still need a result.
+abbrev pub plan : (results : List (List ℕ)) (i : ℕ) (waiting : List (List ℕ)) → List Shape → List Step
+plan _ _ waiting [] = adding waiting
+plan results i waiting (item ∷ rest) =
+    cond item.joins [] (adding waiting)
+      ++ Keep i ∷ plan results (i + 1) (cond item.joins waiting [] ++ unanswered results item.calls) rest
+
+-- The places of the old items that the steps keep, in order.
+abbrev pub kept : List Step → List ℕ
+kept [] = []
+kept (Keep i ∷ rest) = i ∷ kept rest
+kept (Add _ ∷ rest) = kept rest
+
+abbrev pub places : ℕ → List Shape → List ℕ
+places _ [] = []
+places i (_ ∷ rest) = i ∷ places (i + 1) rest
+
+-- The IDs that get a new result.
+abbrev pub added : List Step → List (List ℕ)
+added [] = []
+added (Keep _ ∷ rest) = added rest
+added (Add ids ∷ rest) = ids ++ added rest

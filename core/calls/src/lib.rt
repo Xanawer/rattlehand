@@ -1,0 +1,137 @@
+//! Call repair, as Freehand's `pair_calls` does it (`runtime/providers.py`, 0.2.1): after a crash, a tool call may have
+//! no result, and every API refuses a conversation with such a call.
+//!
+//! It sees only the IDs in each item of a transcript and says where results are to be added, so one function serves
+//! the three APIs. Finding the IDs in an item and writing a result as JSON are the caller's part.
+
+#![targets("x86_64-linux")]
+
+/// What matters here of an item of a transcript.
+#[derive(Drop)]
+pub struct Shape {
+    /// The IDs of the calls in it.
+    pub calls: Vec<Vec<u8>>,
+    /// The IDs of the calls that it has results of.
+    pub results: Vec<Vec<u8>>,
+    /// Whether missing results wait until after this item, too. In OpenAI's Responses each call is an item, and a
+    /// response's calls stay together.
+    pub joins: bool,
+}
+
+#[derive(Drop)]
+pub enum Step {
+    /// The item at this place of the transcript.
+    Keep(usize),
+    /// New results for the calls with these IDs.
+    Add(Vec<Vec<u8>>),
+}
+
+#[total]
+fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same a.now b.now }
+{
+    let mut i = 0;
+    while i < a.len() {
+        if i >= b.len() {
+            return false;
+        }
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    i == b.len()
+}
+
+#[total]
+fn has(ids: &[Vec<u8>], id: &[u8]) -> bool
+    ensures { result ≡ specs.has ids.now id.now }
+{
+    for one in ids {
+        if same(one.as_slice(), id) {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn copied(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ text.now }
+{
+    let mut out = Vec::new();
+    for &byte in text {
+        out.push(byte);
+    }
+    out
+}
+
+/// Adds the IDs that `results` lacks to `out`.
+#[total]
+fn put_open(out: Vec<Vec<u8>>, calls: &[Vec<u8>], results: &[Vec<u8>]) -> Vec<Vec<u8>>
+    ensures { result ≡ out ++ specs.unanswered results.now calls.now }
+{
+    let mut out = out;
+    for call in calls {
+        if !has(results, call.as_slice()) {
+            out.push(copied(call.as_slice()));
+        }
+    }
+    out
+}
+
+/// The IDs of all results in the transcript.
+#[total]
+fn all_results(items: &[Shape]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.results items.now }
+{
+    let mut out = Vec::new();
+    for item in items {
+        for id in &item.results {
+            out.push(copied(id.as_slice()));
+        }
+    }
+    out
+}
+
+/// Adds a step for the calls that wait for a result, if there are any.
+#[total]
+fn put_added(steps: Vec<Step>, waiting: Vec<Vec<u8>>) -> Vec<Step>
+    ensures { result ≡ steps ++ specs.adding waiting }
+{
+    let mut steps = steps;
+    if waiting.len() > 0 {
+        steps.push(Step::Add(waiting));
+    }
+    steps
+}
+
+/// The transcript with a result for each call that has none. They come after the call's item and those that join it.
+#[total]
+pub fn repaired(items: &[Shape]) -> Vec<Step>
+    ensures value { result ≡ specs.plan (specs.results items.now) 0 [] items.now }
+    ensures kept { specs.kept result ≡ specs.places 0 items.now }
+    ensures paired {
+        (id : List ℕ) → specs.In id (specs.calls items.now)
+            → specs.In id (specs.results items.now) ⊎ specs.In id (specs.added result)
+    }
+    ensures needed {
+        (id : List ℕ) → specs.In id (specs.added result)
+            → specs.In id (specs.calls items.now) × ¬ (specs.In id (specs.results items.now))
+    }
+{
+    let results = all_results(items);
+    let mut steps = Vec::new();
+    let mut waiting = Vec::new();
+    let mut i = 0;
+    for item in items {
+        if !item.joins {
+            steps = put_added(steps, waiting);
+            waiting = Vec::new();
+        }
+        steps.push(Step::Keep(i));
+        waiting = put_open(waiting, item.calls.as_slice(), results.as_slice());
+        i += 1;
+    }
+    put_added(steps, waiting)
+}

@@ -1,0 +1,47 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rattlehand_core_sse.crate.given use feed-given, field-given, read-given, trimmed-given
+use Rattle.rattlehand_core_sse.specs as specs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, length, refl, take, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌,
+    ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.List use drop_of_length-le, get_elem?, take-length
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub trimmed {𝓁} : trimmed-given {𝓁, _}
+trimmed = record {
+  loop-end = λ now.
+    (now.end ≤ length now.line.now) × (specs.trim (take now.end now.line.now) ≡ specs.trim now.line.now);
+  loop-end-measure = λ now. now.end;
+}
+
+abbrev pub field {𝓁} : field-given {𝓁, _}
+field = record {
+  loop-i = λ now.
+    (now.i ≤ length now.key.now) × (now.i ≤ length now.line.now) ×
+    (specs.field (drop now.i now.key.now) (drop now.i now.line.now) ≡ specs.field now.key.now now.line.now);
+  loop-i-measure = λ now. length now.key - now.i;
+  loop-start = λ now.
+    (now.start ≤ length now.line.now) ×
+    (Some (now.value ++ drop now.start now.line.now) ≡ specs.field now.key.now now.line.now);
+  loop-start-measure = λ now. length now.line - now.start;
+}
+
+-- What the bytes still to come will add, said of the parser and the events so far.
+abbrev pub feed {𝓁} : feed-given {𝓁, _}
+feed = record {
+  loop-byte = λ now.
+    let rest = specs.run now.parser now.byte-iterator in
+    (rest.0, now.events ++ rest.1) ≡ specs.run now.args.parser now.chunk.now;
+}
+
+abbrev pub read {𝓁} : read-given {𝓁, _}
+read = record {
+  loop-chunk = λ now.
+    let rest = specs.run now.parser (specs.joined now.chunk-iterator) in
+    (rest.0, now.events ++ rest.1) ≡ specs.run specs.fresh (specs.joined now.chunks.now);
+}

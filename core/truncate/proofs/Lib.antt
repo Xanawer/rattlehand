@@ -1,0 +1,27 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Cuts
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.rattlehand_core_truncate.crate.proofs.Cuts use characters-append, characters-one, without-middle
+from Rattle.rattlehand_core_truncate.crate.needs use shortened-returns-clause-long-goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.List use drop_of_length-le, take_of_length-le
+from std.List use append-nil, append_assoc
+
+from RattleGenerated.Prelude use ◌≡◌, ◌≤◌
+
+pub ruleset default_tactic =
+    (auto, append-nil, append_assoc, characters-append, characters-one, drop_next, drop_of_length-le, take_next, take_of_length-le)
+
+pub shortened-returns-clause-long {𝓁} : shortened-returns-clause-long-goal {𝓁}
+shortened-returns-clause-long known some long =
+    let half : known.first.result ≤ known.args.limit = grind (known.first.is) in
+    without-middle known.args.text.now known.args.marker.now known.borrow-put-4.new known.args.limit
+      known.place-start.result known.place-end.result
+      long
+      (grind (known.place-start.ensures.count, known.first.is, long))
+      (grind (known.place-end.ensures.count, known.first.is, known.characters-count.ensures.value, long, some, half))
+      known.place-start.ensures.whole
+      known.place-end.ensures.whole
+      (grind (append_assoc))

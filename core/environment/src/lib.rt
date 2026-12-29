@@ -1,0 +1,207 @@
+//! Which environment variables a command gets, as Freehand's `filter_env` chooses them (`runtime/shellenv.py`, 0.2.1).
+//!
+//! It sees names only, and says which variables to pass, so values stay with the caller, whatever bytes they have.
+//! Names are compared as Python's `fnmatch.fnmatchcase` does, by characters and in capitals. Reading a pattern's text
+//! and changing a name to capitals are the caller's part.
+
+#![targets("x86_64-linux")]
+
+/// A part of a name pattern.
+#[derive(Drop)]
+pub enum Part {
+    /// `*`: any characters, or none.
+    Many,
+    /// `?`: any one character.
+    One,
+    Exactly(u32),
+    /// `[a-z_]`: a character in one of these ranges, or for `[!a-z_]`, where the first field is true, in none.
+    Among(bool, Vec<(u32, u32)>),
+}
+
+#[derive(Drop)]
+pub struct Name {
+    pub text: Vec<u8>,
+    /// The characters of the name in capitals.
+    pub capitals: Vec<u32>,
+}
+
+#[derive(Drop)]
+pub enum Source {
+    /// The variable at this place of the caller's environment.
+    Kept(usize),
+    /// The variable at this place of the policy's `set`.
+    Given(usize),
+}
+
+/// Whether `char` is in one of the ranges.
+#[total]
+fn within(ranges: &[(u32, u32)], char: u32) -> bool
+    ensures { result ≡ specs.within ranges.now char }
+{
+    for range in ranges {
+        if range.0 <= char && char <= range.1 {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn fits(part: &Part, char: u32) -> bool
+    ensures { result ≡ specs.fits part.now char }
+{
+    match part {
+        Part::Many => true,
+        Part::One => true,
+        Part::Exactly(wanted) => *wanted == char,
+        Part::Among(other, ranges) => {
+            let inside = within(ranges.as_slice(), char);
+            if *other { !inside } else { inside }
+        }
+    }
+}
+
+/// Which starts of a name the pattern matches with one more part, if `row` says it for the parts before: the item at
+/// `i` is for the start of `i` characters.
+#[total]
+fn advanced(part: &Part, row: &[bool], name: &[u32]) -> Vec<bool>
+    requires { length row.now ≡ length name.now + 1 }
+    ensures { result ≡ specs.advanced part.now row.now name.now }
+{
+    let mut out = Vec::new();
+    if let Part::Many = part {
+        let mut seen = false;
+        for &before in row {
+            seen = seen || before;
+            out.push(seen);
+        }
+        return out;
+    }
+    out.push(false);
+    let mut i = 0;
+    while i < name.len() {
+        let fit = fits(part, name[i]);
+        out.push(row[i] && fit);
+        i += 1;
+    }
+    out
+}
+
+/// Whether a pattern matches a name. The time is the product of their lengths, whatever the pattern.
+#[total]
+pub fn matches(pattern: &[Part], name: &[u32]) -> bool
+    ensures { result ≡ specs.matches pattern.now name.now }
+{
+    let mut row = Vec::new();
+    row.push(true);
+    for _char in name {
+        row.push(false);
+    }
+    for part in pattern {
+        row = advanced(part, row.as_slice(), name);
+    }
+    row[name.len()]
+}
+
+/// Whether one of the patterns matches the name.
+#[total]
+fn matched(patterns: &[Vec<Part>], name: &[u32]) -> bool
+    ensures { result ≡ specs.matched patterns.now name.now }
+{
+    for pattern in patterns {
+        if matches(pattern.as_slice(), name) {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same a.now b.now }
+{
+    let mut i = 0;
+    while i < a.len() {
+        if i >= b.len() {
+            return false;
+        }
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    i == b.len()
+}
+
+#[total]
+fn has(names: &[Vec<u8>], name: &[u8]) -> bool
+    ensures { result ≡ specs.has names.now name.now }
+{
+    for one in names {
+        if same(one.as_slice(), name) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The variables that a command gets: those of `names` that no pattern of `exclude` matches and, unless `only` is
+/// empty, one of `only` does, and then all of `set`, which take the place of those with the same name.
+#[total]
+pub fn chosen(names: &[Name], exclude: &[Vec<Part>], only: &[Vec<Part>], set: &[Vec<u8>]) -> Vec<Source>
+    ensures value {
+        result ≡ specs.kept 0 names.now exclude.now only.now set.now ++ specs.given 0 set.now
+    }
+    ensures excluded {
+        (i : ℕ) (name : types.Name) → item_at names.now i ≡ Some name
+            → specs.matched exclude.now name.capitals ≡ true → ¬ (specs.In (types.Kept i) result)
+    }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    for name in names {
+        let capitals = name.capitals.as_slice();
+        let wanted = !matched(exclude, capitals) && (only.len() == 0 || matched(only, capitals));
+        if wanted && !has(set, name.text.as_slice()) {
+            out.push(Source::Kept(i));
+        }
+        i += 1;
+    }
+    let mut j = 0;
+    for _name in set {
+        out.push(Source::Given(j));
+        j += 1;
+    }
+    out
+}
+
+/// `*word*`
+#[total]
+fn around(word: &[u32]) -> Vec<Part>
+    ensures { result ≡ specs.around word.now }
+{
+    let mut out = Vec::new();
+    out.push(Part::Many);
+    for &char in word {
+        out.push(Part::Exactly(char));
+    }
+    out.push(Part::Many);
+    out
+}
+
+/// The patterns of `ignore_default_excludes = false`: `*KEY*`, `*SECRET*` and `*TOKEN*`.
+#[total]
+pub fn default_excludes() -> Vec<Vec<Part>>
+    ensures {
+        (name : List ℕ) → specs.matched result name
+            ≡ (specs.holds specs.key name || (specs.holds specs.secret name || specs.holds specs.token name))
+    }
+{
+    let mut out = Vec::new();
+    out.push(around(&[75, 69, 89]));
+    out.push(around(&[83, 69, 67, 82, 69, 84]));
+    out.push(around(&[84, 79, 75, 69, 78]));
+    out
+}
+
+ghost { from native.List use get_elem? as item_at };

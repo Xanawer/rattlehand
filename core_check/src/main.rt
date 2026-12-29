@@ -1,0 +1,59 @@
+//! A small program that calls every core crate and is proved with them. Some checks happen only for a whole program,
+//! so the core counts as proved only when this program is. It exits with 0 if each crate also gives the right answer.
+
+#![targets("x86_64-linux")]
+
+use rattlehand_core_calls::{repaired, Shape};
+use rattlehand_core_environment::{chosen, default_excludes, Name};
+use rattlehand_core_sse::{read, Event};
+use rattlehand_core_truncate::shortened;
+use rattlehand_json::write::{put_quoted, write};
+use rattlehand_json::{Layout, Value};
+
+/// The data of each event as a JSON string, one to a line.
+fn transcript(chunks: &[Vec<u8>]) -> Vec<u8>
+    ensures { result ≡ specs.transcript chunks.now }
+{
+    let events = read(chunks);
+    let mut out = Vec::new();
+    for event in &events {
+        put_quoted(&mut out, event.body.as_slice());
+        out.push(10);
+    }
+    out
+}
+
+fn events() -> bool {
+    let mut chunks = Vec::new();
+    chunks.push(vec![100, 97]);
+    chunks.push(vec![116, 97, 58, 34]);
+    // `da`, `ta:"` is one event, whose data is a quote, so the text is `"\""` and a newline.
+    transcript(chunks.as_slice()).as_slice() == &[34, 92, 34, 34, 10]
+}
+
+fn values() -> bool {
+    let mut out = Vec::new();
+    write(&Value::Array(vec![Value::Null]), Layout::Compact, 0, &mut out);
+    out.as_slice() == b"[null]"
+}
+
+fn texts() -> bool {
+    shortened(b"abcdef", 3, b"-").as_slice() == b"a-ef"
+}
+
+fn variables() -> bool {
+    let mut names = Vec::new();
+    names.push(Name { text: vec![107, 101, 121], capitals: vec![75, 69, 89] });
+    let exclude = default_excludes();
+    chosen(names.as_slice(), exclude.as_slice(), &[], &[]).len() == 0
+}
+
+fn calls() -> bool {
+    let mut items = Vec::new();
+    items.push(Shape { calls: vec![vec![97]], results: Vec::new(), joins: true });
+    repaired(items.as_slice()).len() == 2
+}
+
+fn main() -> u8 {
+    if events() && values() && texts() && variables() && calls() { 0 } else { 1 }
+}

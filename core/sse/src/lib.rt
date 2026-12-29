@@ -1,0 +1,180 @@
+//! Server-sent events, as Freehand's `iter_sse` reads them (`runtime/providers.py`, 0.2.1).
+//!
+//! The parser takes one byte at a time, so its contract can say what matters: the events don't depend on how the
+//! network split the bytes. It keeps bytes, and the shell decodes them. That gives what Freehand gets by decoding each
+//! line first, since a UTF-8 decoder never swallows the ASCII bytes that this parser looks for.
+
+#![targets("x86_64-linux")]
+
+#[derive(Drop)]
+pub struct Event {
+    /// The last `event:` field since the last blank line.
+    pub name: Option<Vec<u8>>,
+    /// The `data:` fields, joined by newlines. (`data` is a reserved word in contracts.)
+    pub body: Vec<u8>,
+}
+
+#[derive(Drop)]
+pub struct Parser {
+    /// The bytes since the last newline.
+    pub line: Vec<u8>,
+    pub name: Option<Vec<u8>>,
+    /// The `data:` fields since the last blank line, joined by newlines, if there was one.
+    pub body: Option<Vec<u8>>,
+}
+
+/// How long `line` is without the carriage returns at its end.
+#[total]
+fn trimmed(line: &[u8]) -> usize
+    ensures fits { result ≤ length line.now }
+    ensures value { take result line.now ≡ specs.trim line.now }
+{
+    let mut end = line.len();
+    while end > 0 {
+        if line[end - 1] != 13 {
+            return end;
+        }
+        end -= 1;
+    }
+    end
+}
+
+/// The value of the field `key` if `line` sets it: `key`, or `key:` and a value after at most one space.
+#[total]
+fn field(line: &[u8], key: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.field key.now line.now }
+{
+    let mut i = 0;
+    while i < key.len() {
+        if i >= line.len() {
+            return None;
+        }
+        if line[i] != key[i] {
+            return None;
+        }
+        i += 1;
+    }
+    if i >= line.len() {
+        return Some(Vec::new());
+    }
+    if line[i] != 58 {
+        return None;
+    }
+    let mut start = i + 1;
+    if start < line.len() && line[start] == 32 {
+        start += 1;
+    }
+    let mut value = Vec::new();
+    while start < line.len() {
+        value.push(line[start]);
+        start += 1;
+    }
+    Some(value)
+}
+
+#[total]
+pub fn new() -> Parser
+    ensures { result ≡ specs.fresh }
+{
+    Parser { line: Vec::new(), name: None, body: None }
+}
+
+/// The event that waits for a blank line, if any `data:` came.
+#[total]
+fn pending(name: Option<Vec<u8>>, body: Option<Vec<u8>>) -> Option<Event>
+    ensures { result ≡ specs.pending name body }
+{
+    match body {
+        Some(body) => Some(Event { name, body }),
+        None => None,
+    }
+}
+
+/// Takes in the line that just ended. A blank one ends an event.
+#[total]
+fn end_line(parser: Parser) -> (Parser, Option<Event>)
+    ensures { result ≡ specs.end_line parser }
+{
+    let Parser { mut line, name, body } = parser;
+    let end = trimmed(line.as_slice());
+    line.truncate(end);
+    if line.len() == 0 {
+        return (new(), pending(name, body));
+    }
+    if let Some(value) = field(line.as_slice(), &[101, 118, 101, 110, 116]) {
+        return (Parser { line: Vec::new(), name: Some(value), body }, None);
+    }
+    if let Some(value) = field(line.as_slice(), &[100, 97, 116, 97]) {
+        let mut value = value;
+        let joined = match body {
+            Some(before) => {
+                let mut all = before;
+                all.push(10);
+                all.append(&mut value);
+                all
+            }
+            None => value,
+        };
+        return (Parser { line: Vec::new(), name, body: Some(joined) }, None);
+    }
+    (Parser { line: Vec::new(), name, body }, None)
+}
+
+/// Takes in the bytes that the network brought, and gives the events that they completed.
+#[total]
+pub fn feed(parser: Parser, chunk: &[u8]) -> (Parser, Vec<Event>)
+    ensures { result ≡ specs.run parser chunk.now }
+{
+    let mut parser = parser;
+    let mut events = Vec::new();
+    for &byte in chunk {
+        if byte == 10 {
+            let (next, event) = end_line(parser);
+            parser = next;
+            if let Some(event) = event {
+                events.push(event);
+            }
+        } else {
+            let Parser { mut line, name, body } = parser;
+            line.push(byte);
+            parser = Parser { line, name, body };
+        }
+    }
+    (parser, events)
+}
+
+/// The end of the stream: a last line needs no newline, and an event no blank line.
+#[total]
+pub fn finish(parser: Parser) -> Option<Event>
+    ensures { result ≡ specs.finish parser }
+{
+    if parser.line.len() == 0 {
+        let Parser { line: _, name, body } = parser;
+        return pending(name, body);
+    }
+    let (next, event) = end_line(parser);
+    if let Some(event) = event {
+        return Some(event);
+    }
+    let Parser { line: _, name, body } = next;
+    pending(name, body)
+}
+
+/// A whole stream that came in `chunks`. Its contract is the claim that matters: the events are those of the chunks
+/// joined, so where the network split the bytes makes no difference.
+#[total]
+pub fn read(chunks: &[Vec<u8>]) -> Vec<Event>
+    ensures { result ≡ specs.events (specs.joined chunks.now) }
+{
+    let mut parser = new();
+    let mut events = Vec::new();
+    for chunk in chunks {
+        let (next, mut more) = feed(parser, chunk.as_slice());
+        parser = next;
+        events.append(&mut more);
+    }
+    if let Some(event) = finish(parser) {
+        events.push(event);
+    }
+    events
+}

@@ -1,0 +1,88 @@
+-- What `chosen` passes, what the default patterns match, and comparing names.
+
+use Rattle.rattlehand_core_environment.specs as specs
+from Rattle.rattlehand_core_environment.types use Among, Exactly, Given, Kept, Many, Name, One, Part, Source
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, not, refl, true, ℕ, ◌&&◌, ◌++◌, ◌+◌,
+    ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, has_some
+from native.List use drop_of_length-le, get_elem?
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub same-short : (a b : List ℕ) (i : ℕ) → i < length a → length b ≤ i → specs.same (drop i a) (drop i b) ≡ false
+same-short a b i inside past =
+    let (_, at) = has_some a i inside in grind (drop_next a i at, drop_of_length-le b past)
+
+pub same-end : (b : List ℕ) (i : ℕ) → i ≤ length b → specs.same [] (drop i b) ≡ eqb i (length b)
+same-end b i inside =
+    let cases : (i < length b) ⊎ (length b ≤ i) = omega in
+    elim cases
+      [ inl less ↦ let (_, at) = has_some b i less in grind (drop_next b i at, less)
+      | inr past ↦ grind (drop_of_length-le b past, inside, past) ]
+
+in-either : (source : Source) (front back : List Source)
+    → specs.In source (front ++ back) → specs.In source front ⊎ specs.In source back
+in-either source [] back is = inr is
+in-either source (one ∷ rest) back (inl is) = inl (inl is)
+in-either source (one ∷ rest) back (inr later) =
+    elim (in-either source rest back later) [ inl front ↦ inl (inr front) | inr back ↦ inr back ]
+
+not-given : (i j : ℕ) (set : List (List ℕ)) → ¬ (specs.In (Kept i) (specs.given j set))
+not-given i j [] never = never
+not-given i j (_ ∷ rest) (inl is) = absurd (cc is)
+not-given i j (_ ∷ rest) (inr later) = not-given i (j + 1) rest later
+
+-- A kept place is one of the names from `j` on, and that name passes.
+kept-passes : (i j : ℕ) (names : List Name) (exclude only : List (List Part)) (set : List (List ℕ))
+    → specs.In (Kept i) (specs.kept j names exclude only set)
+    → (k : ℕ) × (name : Name) × (i ≡ j + k) × (get_elem? names k ≡ Some name) × (specs.passes exclude only set name ≡ true)
+kept-passes i j [] exclude only set never = absurd never
+kept-passes i j (name ∷ rest) exclude only set is =
+    go (λ found. kept-passes i (j + 1) rest exclude only set found) (specs.passes exclude only set name) refl is
+  where
+    go : (specs.In (Kept i) (specs.kept (j + 1) rest exclude only set)
+            → (k : ℕ) × (one : Name) × (i ≡ (j + 1) + k) × (get_elem? rest k ≡ Some one)
+              × (specs.passes exclude only set one ≡ true))
+        → (test : Bool) → specs.passes exclude only set name ≡ test
+        → specs.In (Kept i) (cond test (Kept j ∷ []) [] ++ specs.kept (j + 1) rest exclude only set)
+        → (k : ℕ) × (one : Name) × (i ≡ j + k) × (get_elem? (name ∷ rest) k ≡ Some one)
+          × (specs.passes exclude only set one ≡ true)
+    go later true pass (inl here) = let place : j ≡ i = cc here in (0, name, omega place, refl, pass)
+    go later true pass (inr found) = let (k , one , at , here , ok) = later found in (suc k, one, omega at, here, ok)
+    go later false fail found = let (k , one , at , here , ok) = later found in (suc k, one, omega at, here, ok)
+
+pub not-excluded : (names : List Name) (exclude only : List (List Part)) (set : List (List ℕ)) (i : ℕ) (name : Name)
+    → get_elem? names i ≡ Some name → specs.matched exclude name.capitals ≡ true
+    → ¬ (specs.In (Kept i) (specs.kept 0 names exclude only set ++ specs.given 0 set))
+not-excluded names exclude only set i name at hit is =
+    elim (in-either (Kept i) (specs.kept 0 names exclude only set) (specs.given 0 set) is)
+      [ inr given ↦ not-given i 0 set given
+      | inl kept ↦
+          let (k , one , place , here , pass) = kept-passes i 0 names exclude only set kept in
+          let where_k : i ≡ k = omega place in
+          let same_name : name ≡ one = cc (at, here, ap (get_elem? names) where_k) in
+          let hit_one : specs.matched exclude one.capitals ≡ true =
+              ap (λ it. specs.matched exclude it.capitals) (sym same_name) ∙ hit in
+          absurd (grind (hit_one, pass)) ]
+
+end-of-any : (name : List ℕ) → specs.some_end specs.is_empty name ≡ true
+end-of-any [] = refl
+end-of-any (char ∷ rest) = end-of-any rest
+
+exactly-starts : (word name : List ℕ) → specs.matches (specs.exactly word) name ≡ specs.starts word name
+exactly-starts [] name = end-of-any name
+exactly-starts (wanted ∷ word) [] = refl
+exactly-starts (wanted ∷ word) (char ∷ rest) = ap (λ it. eqb wanted char && it) (exactly-starts word rest)
+
+pub around-holds : (word name : List ℕ) → specs.matches (specs.around word) name ≡ specs.holds word name
+around-holds word [] = exactly-starts word []
+around-holds word (char ∷ rest) =
+    ap (λ it. it || specs.some_end (specs.matches (specs.exactly word)) rest) (exactly-starts word (char ∷ rest))
+    ∙ ap (λ it. specs.starts word (char ∷ rest) || it) (around-holds word rest)
+
+pub three-words : (one two three name : List ℕ)
+    → specs.matched (specs.around one ∷ specs.around two ∷ specs.around three ∷ []) name
+      ≡ (specs.holds one name || (specs.holds two name || specs.holds three name))
+three-words one two three name = grind only (around-holds one name, around-holds two name, around-holds three name)

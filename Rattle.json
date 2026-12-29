@@ -3,11 +3,12 @@
   "version": "0.1.0",
   "crates": {
     "rattlehand_json_lines": {"path": "tools/json_lines", "deps": ["std", "rattlehand_json"]},
-    "rattlehand_runtime": {"path": "runtime", "deps": ["std", "rattlehand_json"]},
+    "rattlehand_runtime": {"path": "runtime", "deps": ["std", "rattlehand_json", "rattlehand_core_sse", "rattlehand_core_truncate", "rattlehand_core_environment", "rattlehand_core_calls"]},
     "rattlehand": {"path": "cli", "deps": ["std", "rattlehand_runtime"]},
-    "rattlehand_cases": {"path": "tools/cases", "deps": ["std", "rattlehand_json", "rattlehand_runtime"]}
+    "rattlehand_cases": {"path": "tools/cases", "deps": ["std", "rattlehand_json", "rattlehand_runtime", "rattlehand_core_sse"]}
   },
   "packages": {
-    "rattlehand_json": {"version": "0.1.0", "path": "json"}
+    "rattlehand_json": {"version": "0.1.0", "path": "json"},
+    "rattlehand_core": {"version": "0.1.0", "path": "core"}
   }
 }

@@ -1,0 +1,27 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Pairs
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.rattlehand_core_calls.crate.proofs.Pairs use plan-kept, plan-needed, plan-paired, same-end, same-short
+from Rattle.rattlehand_core_calls.crate.needs use repaired-returns-clause-needed-goal, repaired-returns-clause-paired-goal
+use Rattle.rattlehand_core_calls.specs as specs
+from RattleGenerated.Prelude use [], inl, inr, ◌≡◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from native.List use drop_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le, plan-kept, same-end, same-short)
+
+pub repaired-returns-clause-paired {𝓁} : repaired-returns-clause-paired-goal {𝓁}
+repaired-returns-clause-paired known id is =
+    let whole : known.put_added.result ≡ specs.plan (specs.results known.args.items.now) 0 [] known.args.items.now = grind in
+    elim (plan-paired known.args.items.now id is)
+      [ inl old ↦ inl old
+      | inr new ↦ inr (subst (λ steps. specs.In id (specs.added steps)) (sym whole) new) ]
+
+pub repaired-returns-clause-needed {𝓁} : repaired-returns-clause-needed-goal {𝓁}
+repaired-returns-clause-needed known id is =
+    let whole : known.put_added.result ≡ specs.plan (specs.results known.args.items.now) 0 [] known.args.items.now = grind in
+    plan-needed known.args.items.now id (subst (λ steps. specs.In id (specs.added steps)) whole is)

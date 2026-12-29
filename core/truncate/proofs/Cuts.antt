@@ -1,0 +1,68 @@
+-- Counting the characters of a text in two parts.
+
+use Rattle.rattlehand_core_truncate.specs as specs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, [], cond, drop, inl, inr, length, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use drop-drop, take-add, take-append-drop, take-nil, take_of_length-le
+from std.List use append-nil, append_assoc
+
+pub characters-append : (front back : List ℕ)
+    → specs.characters (front ++ back) ≡ specs.characters front + specs.characters back
+characters-append [] back = grind
+characters-append (byte ∷ rest) back = grind (characters-append rest back)
+
+pub characters-one : (byte : ℕ) → specs.characters (byte ∷ []) ≡ cond (specs.begins byte) 1 0
+characters-one byte = grind
+
+characters-whole : (text : List ℕ) (i : ℕ) → length text ≤ i → specs.characters (take i text) ≡ specs.characters text
+characters-whole text i past = grind (take_of_length-le text past)
+
+-- A longer start has no fewer characters, so a cut after more characters comes later.
+pub characters-in-order : (text : List ℕ) (a b : ℕ)
+    → specs.characters (take a text) < specs.characters (take b text) → a ≤ b
+characters-in-order text a b fewer =
+    let cases : (a ≤ b) ⊎ (b ≤ a) = omega in
+    elim cases
+      [ inl fine ↦ fine
+      | inr over ↦
+          let parts : take a text ≡ take b text ++ take (a - b) (drop b text) = grind (take-add b (a - b) text, over) in
+          let count = characters-append (take b text) (take (a - b) (drop b text)) in
+          absurd (grind (parts, count, fewer)) ]
+
+pub characters-after : (text : List ℕ) (i : ℕ)
+    → specs.characters (drop i text) ≡ specs.characters text - specs.characters (take i text)
+characters-after text i = grind (take-append-drop i text, characters-append (take i text) (drop i text))
+
+pub three-parts : (text : List ℕ) (a b : ℕ) → a ≤ b
+    → text ≡ take a text ++ (take (b - a) (drop a text) ++ drop b text)
+three-parts text a b order =
+    let last : drop b text ≡ drop (b - a) (drop a text) = grind (drop-drop (b - a) a text, order) in
+    grind (take-append-drop a text, take-append-drop (b - a) (drop a text), last)
+
+whole-front : (text : List ℕ) (n : ℕ) → 0 < n → specs.whole text ≡ true → specs.whole (take n text) ≡ true
+whole-front [] n some whole = grind (take-nil n)
+whole-front (byte ∷ rest) (suc n) some whole = whole
+whole-front (byte ∷ rest) zero some whole = absurd (omega some)
+
+pub without-middle : (text marker result : List ℕ) (limit a b : ℕ) → limit < specs.characters text
+    → specs.characters (take a text) ≡ limit / 2
+    → specs.characters (take b text) ≡ specs.characters text - (limit - limit / 2)
+    → specs.whole (drop a text) ≡ true → specs.whole (drop b text) ≡ true
+    → result ≡ take a text ++ (marker ++ drop b text)
+    → specs.WithoutMiddle text limit marker result
+without-middle text marker result limit a b long first last whole_a whole_b is =
+    let fewer : specs.characters (take a text) < specs.characters (take b text) = omega (long, first, last) in
+    let order : a ≤ b = characters-in-order text a b fewer in
+    let sides : (a < b) ⊎ (b ≤ a) = omega in
+    let apart : 0 < b - a =
+        elim sides
+          [ inl less ↦ omega less
+          | inr past ↦ let same : a ≡ b = omega (order, past) in absurd (grind (same, fewer)) ] in
+    ( take a text, take (b - a) (drop a text), drop b text
+    , three-parts text a b order
+    , first
+    , grind (characters-after text b, last, long)
+    , whole-front (drop a text) (b - a) apart whole_a
+    , whole_b
+    , is )

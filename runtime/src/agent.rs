@@ -20,8 +20,8 @@ use crate::regex::Regex;
 use crate::session::{self, Session, SIGKILL};
 use crate::util::{self, float, round, sha_hex, strip, truthy, FileLock};
 use crate::{auth, compaction, config, http, imagefiles, images, pricing, progress, pyjson, shellenv};
+use rattlehand_core_truncate as truncate;
 use rattlehand_json::{json, Map, Value};
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -198,16 +198,10 @@ fn characters(text: &str) -> usize {
 
 /// A long tool result without its middle. The whole text stays in `full_path`.
 pub fn truncate_middle(text: &str, limit: i64, full_path: &str) -> String {
-    let count = characters(text);
-    if limit <= 0 || count as i64 <= limit {
-        return text.to_string();
-    }
-    let limit = limit as usize;
-    let head = limit / 2;
-    let tail = limit - head;
-    let at = |place: usize| text.char_indices().nth(place).map_or(text.len(), |(at, _)| at);
-    let (start, end) = (&text[..at(head)], &text[at(count - tail)..]);
-    format!("{start}\n…[{} chars truncated; full output: {full_path}]…\n{end}", count - limit)
+    let limit = usize::try_from(limit).unwrap_or(0);
+    let left_out = truncate::characters(text.as_bytes()).saturating_sub(limit);
+    let marker = format!("\n…[{left_out} chars truncated; full output: {full_path}]…\n");
+    String::from_utf8_lossy(&truncate::shortened(text.as_bytes(), limit, marker.as_bytes())).into_owned()
 }
 
 fn latest_deadline(items: &[Value]) -> Option<Value> {
@@ -1300,20 +1294,9 @@ impl Agent {
 
     /// The variables that a command gets.
     fn environment(&self) -> Vec<(OsString, OsString)> {
-        let lossy = |text: &OsString| text.to_string_lossy().into_owned();
-        let own: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-        let texts: BTreeMap<String, String> = own.iter().map(|(name, value)| (lossy(name), lossy(value))).collect();
-        let mut kept = shellenv::filter_env(&texts, self.cfg.get("shell_environment_policy"));
-        kept.insert("FREEHAND_SESSION".into(), self.h.to_string_lossy().into_owned());
-        let mut all = vec![];
-        for (name, value) in own {
-            if let Some(text) = kept.remove(&lossy(&name)) {
-                // A value that isn't UTF-8 goes on as it is.
-                let same = text == lossy(&value);
-                all.push((name, if same { value } else { text.into() }));
-            }
-        }
-        all.extend(kept.into_iter().map(|(name, value)| (name.into(), value.into())));
+        let mut all = shellenv::filter_env(std::env::vars_os().collect(), self.cfg.get("shell_environment_policy"));
+        all.retain(|(name, _)| name != "FREEHAND_SESSION");
+        all.push(("FREEHAND_SESSION".into(), self.h.clone().into_os_string()));
         all
     }
 

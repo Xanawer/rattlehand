@@ -1,0 +1,37 @@
+-- Splitting a stream makes no difference: running over two parts, one after the other, is running over both.
+
+use Rattle.rattlehand_core_sse.specs as specs
+from Rattle.rattlehand_core_sse.types use Event, Parser
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, length, refl, take, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌,
+    ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, has_some, take_next
+from native.List use drop_of_length-le, get_elem?, take-length
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- A line that ends inside the key doesn't set the field.
+pub field-short : (key line : List ℕ) (i : ℕ) → i < length key → length line ≤ i
+    → specs.field (drop i key) (drop i line) ≡ None
+field-short key line i inside past =
+    let (_, at) = has_some key i inside in grind (drop_next key i at, drop_of_length-le line past)
+
+pub trim-return : (front : List ℕ) → specs.trim (front ++ 13 ∷ []) ≡ specs.trim front
+trim-return [] = refl
+trim-return (x ∷ rest) =
+    ap (λ later. cond (eqb x 13 && specs.is_empty later) [] (x ∷ later)) (trim-return rest)
+
+pub trim-other : (front : List ℕ) (x : ℕ) → x ≢ 13 → specs.trim (front ++ x ∷ []) ≡ front ++ x ∷ []
+trim-other [] x other = grind
+trim-other (y ∷ []) x other = grind (trim-other [] x other)
+trim-other (y ∷ z ∷ rest) x other = grind (trim-other (z ∷ rest) x other)
+
+pub run-append : (parser : Parser) (front back : List ℕ)
+    → specs.run parser (front ++ back)
+    ≡ (let first = specs.run parser front in let second = specs.run first.0 back in (second.0, first.1 ++ second.1))
+run-append parser [] back = refl
+run-append parser (byte ∷ rest) back =
+    let now = specs.step parser byte in
+    let later = run-append now.0 rest back in
+    grind (later, append_assoc)

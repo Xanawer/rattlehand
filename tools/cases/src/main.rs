@@ -3,9 +3,11 @@
 //!
 //! The first four operations are FreehandR's `examples/provider_cases.rs`.
 
+use rattlehand_core_sse as sse;
 use rattlehand_json::{json, Value};
-use rattlehand_runtime::providers::{anthropic::Anthropic, chat::Chat, convert, responses::Responses, Request};
-use rattlehand_runtime::{compaction, http, imagefiles, images, pricing, pyjson, regex::Regex, util};
+use rattlehand_runtime::providers::{self, anthropic::Anthropic, chat::Chat, convert, responses::Responses, Request};
+use rattlehand_runtime::{agent, compaction, http, imagefiles, images, pricing, pyjson, regex::Regex, shellenv, util};
+use std::ffi::OsString;
 use std::io::{self, BufRead};
 use std::path::Path;
 
@@ -59,6 +61,27 @@ fn evaluate(case: &Value) -> Value {
             let (tokens, before, after) =
                 images::estimate_tokens(case["tokens"].as_i64().unwrap(), &case["before"], &case["after"]);
             json!([tokens, before, after])
+        }
+        "truncate" => json!(agent::truncate_middle(text(case, "text"), case["limit"].as_i64().unwrap(), "/out.txt")),
+        "filter" => {
+            let env = case["env"].as_object().unwrap().iter();
+            let env = env.map(|(name, value)| (OsString::from(name), OsString::from(value.as_str().unwrap()))).collect();
+            let lossy = |text: OsString| text.to_string_lossy().into_owned();
+            let kept = shellenv::filter_env(env, Some(&case["policy"]));
+            Value::Object(kept.into_iter().map(|(name, value)| (lossy(name), json!(lossy(value)))).collect())
+        }
+        "pair" => {
+            let mut items = items().clone();
+            let added = providers::get(Some(text(case, "provider"))).unwrap().pair_calls(&mut items, "lost");
+            json!([added, items])
+        }
+        "events" => {
+            let chunks: Vec<Vec<u8>> =
+                case["chunks"].as_array().unwrap().iter().map(|chunk| chunk.as_str().unwrap().as_bytes().to_vec()).collect();
+            let lossy = |text: Vec<u8>| String::from_utf8_lossy(&text).into_owned();
+            let events: Vec<Value> =
+                sse::read(&chunks).into_iter().map(|event| json!([event.name.map(lossy), lossy(event.body)])).collect();
+            json!(events)
         }
         "serialize" => json!(compaction::serialize(items(), text(case, "provider"))),
         "overflow" => {

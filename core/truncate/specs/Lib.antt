@@ -1,0 +1,28 @@
+-- What it means to leave out the middle of a text. Text is UTF-8 bytes.
+
+from RattleGenerated.Prelude use Bool, List, [], cond, leb, ltb, true, ℕ, ◌||◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌, ◌≡◌
+
+-- Whether a byte begins a character: all do but those from 128 to 191.
+abbrev pub begins : ℕ → Bool
+begins byte = ltb byte 128 || leb 192 byte
+
+abbrev pub characters : List ℕ → ℕ
+characters [] = 0
+characters (byte ∷ rest) = cond (begins byte) 1 0 + characters rest
+
+-- Whether a text doesn't start inside of a character.
+abbrev pub whole : List ℕ → Bool
+whole [] = true
+whole (byte ∷ _) = begins byte
+
+-- `text` is a start, a middle and an end, cut between characters. The start has half of `limit` characters and the end
+-- has the other half. `result` is that start, the marker and that end.
+abbrev pub WithoutMiddle : (text : List ℕ) (limit : ℕ) (marker result : List ℕ) → Type 0
+WithoutMiddle text limit marker result =
+    (start middle end : List ℕ)
+    × (text ≡ start ++ (middle ++ end))
+    × (characters start ≡ limit / 2)
+    × (characters end ≡ limit - limit / 2)
+    × (whole middle ≡ true)
+    × (whole end ≡ true)
+    × (result ≡ start ++ (marker ++ end))

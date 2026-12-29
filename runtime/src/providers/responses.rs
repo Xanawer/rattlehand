@@ -1,8 +1,8 @@
 //! OpenAI Responses API. The transcript is the `input` item list.
 
 use super::{
-    check_json_reply, deployment, post, text_of, with_header_retry, Answer, Call, CallError, Hooks, Provider, Request,
-    Sse, IMAGE_REMOVED,
+    check_json_reply, deployment, id_text, post, text_of, with_header_retry, Answer, Call, CallError, Hooks, Provider,
+    Request, Shape, Sse, IMAGE_REMOVED,
 };
 use crate::pyjson;
 use crate::imagefiles;
@@ -218,38 +218,15 @@ impl Provider for Responses {
         json!({"type": "function_call_output", "call_id": call_id, "output": output})
     }
 
-    /// Each output goes after the run of calls and outputs its call belongs to.
-    fn pair_calls(&self, items: &mut Vec<Value>, text: &str) -> usize {
-        let have: std::collections::HashSet<String> = items
-            .iter()
-            .filter(|it| ty(it) == "function_call_output")
-            .filter_map(|it| it.get("call_id").and_then(Value::as_str).map(str::to_string))
-            .collect();
-        let mut out: Vec<Value> = vec![];
-        let mut pending: Vec<Value> = vec![];
-        let mut added = 0;
-        let mut all: Vec<Option<&Value>> = items.iter().map(Some).collect();
-        all.push(None);
-        for it in all {
-            let t = it.map(ty).unwrap_or("");
-            if !pending.is_empty() && t != "function_call" && t != "function_call_output" {
-                for c in pending.drain(..) {
-                    out.push(json!({"type": "function_call_output", "call_id": c, "output": text}));
-                    added += 1;
-                }
-            }
-            if let Some(it) = it {
-                out.push(it.clone());
-                if t == "function_call" {
-                    let id = it.get("call_id").and_then(Value::as_str).unwrap_or("");
-                    if !have.contains(id) {
-                        pending.push(it.get("call_id").cloned().unwrap_or(Value::Null));
-                    }
-                }
-            }
-        }
-        *items = out;
-        added
+    fn shape(&self, item: &Value) -> Shape {
+        let ids = |kind: &str| if ty(item) == kind { vec![id_text(item.get("call_id"))] } else { vec![] };
+        let (calls, results) = (ids("function_call"), ids("function_call_output"));
+        Shape { joins: !(calls.is_empty() && results.is_empty()), calls, results }
+    }
+
+    /// Each goes after the run of calls and results that its call belongs to.
+    fn error_results(&self, ids: Vec<Value>, text: &str) -> Vec<Value> {
+        ids.into_iter().map(|id| json!({"type": "function_call_output", "call_id": id, "output": text})).collect()
     }
 
     fn digest(&self, resp: &Value, keep_reasoning: bool) -> (Vec<Value>, Vec<Call>, String) {
@@ -295,21 +272,6 @@ impl Provider for Responses {
             })
             .collect();
         (kept, calls, text)
-    }
-
-    fn open_calls(&self, items: &[Value]) -> Vec<String> {
-        let answered: std::collections::HashSet<&str> = items
-            .iter()
-            .filter(|i| ty(i) == "function_call_output")
-            .filter_map(|i| i.get("call_id").and_then(Value::as_str))
-            .collect();
-        items
-            .iter()
-            .filter(|i| ty(i) == "function_call")
-            .filter_map(|i| i.get("call_id").and_then(Value::as_str))
-            .filter(|c| !answered.contains(c))
-            .map(str::to_string)
-            .collect()
     }
 
     fn strip_images(&self, items: &mut [Value]) -> usize {

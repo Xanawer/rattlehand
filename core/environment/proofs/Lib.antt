@@ -1,0 +1,36 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Rows
+pub mod Names
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.rattlehand_core_environment.crate.proofs.Names use not-excluded, same-end, same-short, three-words
+from Rattle.rattlehand_core_environment.crate.proofs.Rows use advanced-length, advanced-reach, first-reach, last-reach, unmarked-length
+from Rattle.rattlehand_core_environment.crate.needs use
+    chosen-returns-clause-excluded-goal, default_excludes-returns-goal, matches-returns-goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from native.List use drop_of_length-le
+from RattleGenerated.Prelude use Some, ◌++◌, ◌≡◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+use Rattle.rattlehand_core_environment.specs as specs
+
+pub ruleset default_tactic =
+    (auto, advanced-length, advanced-reach, append-nil, append_assoc, drop_next, drop_of_length-le, first-reach, same-end,
+      same-short, unmarked-length)
+
+pub matches-returns {𝓁} : matches-returns-goal {𝓁}
+matches-returns known =
+    grind (last-reach known.loop-part.row known.args.name.now known.element-value.value, known.loop-part.invariant)
+
+pub chosen-returns-clause-excluded {𝓁} : chosen-returns-clause-excluded-goal {𝓁}
+chosen-returns-clause-excluded known i name at hit =
+    let is : known.loop-_name.out
+        ≡ specs.kept 0 known.args.names.now known.args.exclude.now known.args.only.now known.args.set.now
+          ++ specs.given 0 known.args.set.now = grind (append-nil) in
+    λ found.
+      not-excluded known.args.names.now known.args.exclude.now known.args.only.now known.args.set.now i name at hit
+        (subst (specs.In _) is found)
+
+pub default_excludes-returns {𝓁} : default_excludes-returns-goal {𝓁}
+default_excludes-returns known name = grind (three-words specs.key specs.secret specs.token name)

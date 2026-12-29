@@ -1,0 +1,60 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rattlehand_core_environment.crate.given use
+    advanced-given, around-given, chosen-given, has-given, matched-given, matches-given, same-given, within-given
+from Rattle.rattlehand_core_environment.crate.proofs.Rows use reach, unmarked
+use Rattle.rattlehand_core_environment.specs as specs
+from RattleGenerated.Prelude use List, [], drop, false, length, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌≡◌, ◌≤◌
+
+abbrev pub within {𝓁} : within-given {𝓁, _}
+within = record { loop-range = λ now. specs.within now.range-iterator now.char ≡ specs.within now.ranges.now now.char; }
+
+abbrev pub advanced {𝓁} : advanced-given {𝓁, _}
+advanced = record {
+  loop-before = λ now. now.out ++ specs.spread now.seen now.before-iterator ≡ specs.spread false now.row.now;
+  loop-i = λ now.
+    (now.i ≤ length now.name.now) ×
+    (now.out ++ specs.moved now.part.now (drop now.i now.row.now) (drop now.i now.name.now)
+      ≡ false ∷ specs.moved now.part.now now.row.now now.name.now);
+  loop-i-measure = λ now. length now.name - now.i;
+}
+
+abbrev pub matches {𝓁} : matches-given {𝓁, _}
+matches = record {
+  loop-_char = λ now. now.row ++ unmarked now._char-iterator ≡ true ∷ unmarked now.name.now;
+  loop-part = λ now.
+    (length now.row ≡ length now.name.now + 1) ×
+    (reach now.row (specs.matches now.part-iterator) now.name.now ≡ specs.matches now.pattern.now now.name.now);
+}
+
+abbrev pub matched {𝓁} : matched-given {𝓁, _}
+matched = record {
+  loop-pattern = λ now. specs.matched now.pattern-iterator now.name.now ≡ specs.matched now.patterns.now now.name.now;
+}
+
+abbrev pub same {𝓁} : same-given {𝓁, _}
+same = record {
+  loop-i = λ now.
+    (now.i ≤ length now.a.now) × (now.i ≤ length now.b.now) ×
+    (specs.same (drop now.i now.a.now) (drop now.i now.b.now) ≡ specs.same now.a.now now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub has {𝓁} : has-given {𝓁, _}
+has = record { loop-one = λ now. specs.has now.one-iterator now.name.now ≡ specs.has now.names.now now.name.now; }
+
+abbrev pub chosen {𝓁} : chosen-given {𝓁, _}
+chosen = record {
+  loop-name = λ now.
+    (now.i + length now.name-iterator ≤ length now.names.now) ×
+    (now.out ++ specs.kept now.i now.name-iterator now.exclude.now now.only.now now.set.now
+      ≡ specs.kept 0 now.names.now now.exclude.now now.only.now now.set.now);
+  loop-_name = λ now.
+    (now.j + length now._name-iterator ≤ length now.set.now) ×
+    (now.out ++ specs.given now.j now._name-iterator
+      ≡ specs.kept 0 now.names.now now.exclude.now now.only.now now.set.now ++ specs.given 0 now.set.now);
+}
+
+abbrev pub around {𝓁} : around-given {𝓁, _}
+around = record { loop-char = λ now. now.out ++ specs.exactly now.char-iterator ≡ specs.around now.word.now; }

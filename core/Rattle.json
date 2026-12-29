@@ -1,0 +1,10 @@
+{
+  "name": "rattlehand_core",
+  "version": "0.1.0",
+  "crates": {
+    "rattlehand_core_sse": {"path": "sse", "deps": ["std"]},
+    "rattlehand_core_truncate": {"path": "truncate", "deps": ["std"]},
+    "rattlehand_core_environment": {"path": "environment", "deps": ["std"]},
+    "rattlehand_core_calls": {"path": "calls", "deps": ["std"]}
+  }
+}

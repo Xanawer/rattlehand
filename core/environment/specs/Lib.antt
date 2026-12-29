@@ -1,0 +1,118 @@
+-- Which names a pattern matches, and which variables a command gets.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, not, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.rattlehand_core_environment.types use Among, Exactly, Given, Kept, Many, Name, One, Part, Source
+
+abbrev pub within : (ranges : List (ℕ × ℕ)) (char : ℕ) → Bool
+within [] _ = false
+within (range ∷ rest) char = (leb range.0 char && leb char range.1) || within rest char
+
+-- Whether a part that stands for one character stands for this one.
+abbrev pub fits : (part : Part) (char : ℕ) → Bool
+fits Many _ = true
+fits One _ = true
+fits (Exactly wanted) char = eqb wanted char
+fits (Among other ranges) char = cond other (not (within ranges char)) (within ranges char)
+
+-- Whether some end of the name passes the test, the whole name and the empty end included.
+abbrev pub some_end : (test : List ℕ → Bool) (name : List ℕ) → Bool
+some_end test [] = test []
+some_end test (char ∷ rest) = test (char ∷ rest) || some_end test rest
+
+abbrev pub one_more : (part : Part) (later : List ℕ → Bool) (name : List ℕ) → Bool
+one_more part later [] = false
+one_more part later (char ∷ rest) = fits part char && later rest
+
+abbrev pub with_part : (part : Part) (later : List ℕ → Bool) (name : List ℕ) → Bool
+with_part Many later name = some_end later name
+with_part One later name = one_more One later name
+with_part (Exactly wanted) later name = one_more (Exactly wanted) later name
+with_part (Among other ranges) later name = one_more (Among other ranges) later name
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+-- What it means to match: `*` stands for any characters or none, and each other part for one character that it fits.
+abbrev pub matches : (pattern : List Part) (name : List ℕ) → Bool
+matches [] name = is_empty name
+matches (part ∷ later) name = with_part part (matches later) name
+
+abbrev pub matched : (patterns : List (List Part)) (name : List ℕ) → Bool
+matched [] _ = false
+matched (pattern ∷ rest) name = matches pattern name || matched rest name
+
+abbrev pub same : (a b : List ℕ) → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (x ∷ a) (y ∷ b) = eqb x y && same a b
+
+abbrev pub has : (names : List (List ℕ)) (name : List ℕ) → Bool
+has [] _ = false
+has (one ∷ rest) name = same one name || has rest name
+
+abbrev pub no_patterns : List (List Part) → Bool
+no_patterns [] = true
+no_patterns (_ ∷ _) = false
+
+abbrev pub passes : (exclude only : List (List Part)) (set : List (List ℕ)) (name : Name) → Bool
+passes exclude only set name =
+    (not (matched exclude name.capitals) && (no_patterns only || matched only name.capitals)) && not (has set name.text)
+
+abbrev pub kept : (i : ℕ) (names : List Name) (exclude only : List (List Part)) (set : List (List ℕ)) → List Source
+kept _ [] _ _ _ = []
+kept i (name ∷ rest) exclude only set =
+    cond (passes exclude only set name) (Kept i ∷ []) [] ++ kept (i + 1) rest exclude only set
+
+abbrev pub given : (j : ℕ) (set : List (List ℕ)) → List Source
+given _ [] = []
+given j (_ ∷ rest) = Given j ∷ given (j + 1) rest
+
+abbrev pub In : (source : Source) (sources : List Source) → Type 0
+In source [] = ⊥
+In source (one ∷ rest) = (one ≡ source) ⊎ In source rest
+
+-- `*word*`
+abbrev pub exactly : List ℕ → List Part
+exactly [] = Many ∷ []
+exactly (char ∷ rest) = Exactly char ∷ exactly rest
+
+abbrev pub around : List ℕ → List Part
+around word = Many ∷ exactly word
+
+abbrev pub starts : (word name : List ℕ) → Bool
+starts [] _ = true
+starts (_ ∷ _) [] = false
+starts (wanted ∷ word) (char ∷ rest) = eqb wanted char && starts word rest
+
+-- Whether the word is somewhere in the name.
+abbrev pub holds : (word name : List ℕ) → Bool
+holds word name = some_end (starts word) name
+
+abbrev pub key : List ℕ
+key = 75 ∷ 69 ∷ 89 ∷ []
+
+abbrev pub secret : List ℕ
+secret = 83 ∷ 69 ∷ 67 ∷ 82 ∷ 69 ∷ 84 ∷ []
+
+abbrev pub token : List ℕ
+token = 84 ∷ 79 ∷ 75 ∷ 69 ∷ 78 ∷ []
+
+-- How the program matches: `row` says of each start of a name whether the parts so far match it.
+abbrev pub spread : (seen : Bool) (row : List Bool) → List Bool
+spread _ [] = []
+spread seen (before ∷ row) = (seen || before) ∷ spread (seen || before) row
+
+abbrev pub moved : (part : Part) (row : List Bool) (name : List ℕ) → List Bool
+moved _ [] _ = []
+moved _ (_ ∷ _) [] = []
+moved part (before ∷ row) (char ∷ rest) = (before && fits part char) ∷ moved part row rest
+
+abbrev pub advanced : (part : Part) (row : List Bool) (name : List ℕ) → List Bool
+advanced Many row _ = spread false row
+advanced One row name = false ∷ moved One row name
+advanced (Exactly wanted) row name = false ∷ moved (Exactly wanted) row name
+advanced (Among other ranges) row name = false ∷ moved (Among other ranges) row name

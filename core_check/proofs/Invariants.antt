@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rattlehand_core_check.crate.given use transcript-given
+from RattleGenerated.Prelude use ◌++◌, ◌≡◌
+use Rattle.rattlehand_core_check.specs as specs
+
+abbrev pub transcript {𝓁} : transcript-given {𝓁, _}
+transcript = record {
+  loop-event = λ now. now.out ++ specs.lines now.event-iterator ≡ specs.transcript now.args.chunks.now;
+}

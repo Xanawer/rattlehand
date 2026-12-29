@@ -3,8 +3,8 @@
 
 use super::anthropic::Anthropic;
 use super::{
-    check_json_reply, deployment, host_of, plain, post, text_of, with_header_retry, Answer, Call, CallError, Hooks,
-    Provider, Request, Sse, IMAGE_REMOVED,
+    check_json_reply, deployment, host_of, id_text, plain, post, text_of, with_header_retry, Answer, Call, CallError,
+    Hooks, Provider, Request, Shape, Sse, IMAGE_REMOVED,
 };
 use crate::pyjson;
 use crate::imagefiles;
@@ -778,34 +778,19 @@ impl Provider for Chat {
         json!({"role": "tool", "tool_call_id": call_id, "content": output})
     }
 
-    /// Missing tool messages go right after their assistant message, which must be followed by tool messages.
-    fn pair_calls(&self, items: &mut Vec<Value>, text: &str) -> usize {
-        let missing: std::collections::HashSet<String> = self.open_calls(items).into_iter().collect();
-        let mut added = 0;
-        let mut i = 0;
-        while i < items.len() {
-            let ids: Vec<String> = if items[i].get("role").and_then(Value::as_str) == Some("assistant") {
-                items[i]
-                    .get("tool_calls")
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(|c| c.get("id").and_then(Value::as_str)).map(str::to_string).collect())
-                    .unwrap_or_default()
-            } else {
-                vec![]
-            };
-            let new: Vec<Value> = ids
-                .iter()
-                .filter(|c| missing.contains(*c))
-                .map(|c| json!({"role": "tool", "tool_call_id": c, "content": text}))
-                .collect();
-            let n = new.len();
-            for (k, v) in new.into_iter().enumerate() {
-                items.insert(i + 1 + k, v);
-            }
-            added += n;
-            i += 1 + n;
+    fn shape(&self, item: &Value) -> Shape {
+        let role = item.get("role").and_then(Value::as_str);
+        let calls = item.get("tool_calls").and_then(Value::as_array).filter(|_| role == Some("assistant"));
+        Shape {
+            calls: calls.into_iter().flatten().map(|call| id_text(call.get("id"))).collect(),
+            results: if role == Some("tool") { vec![id_text(item.get("tool_call_id"))] } else { vec![] },
+            joins: false,
         }
-        added
+    }
+
+    /// They go right after their assistant message, which must be followed by tool messages.
+    fn error_results(&self, ids: Vec<Value>, text: &str) -> Vec<Value> {
+        ids.into_iter().map(|id| json!({"role": "tool", "tool_call_id": id, "content": text})).collect()
     }
 
     fn digest(&self, resp: &Value, keep_reasoning: bool) -> (Vec<Value>, Vec<Call>, String) {
@@ -848,21 +833,6 @@ impl Provider for Chat {
             .unwrap_or_default();
         let text = text_of(msg.get("content").unwrap_or(&Value::Null));
         (vec![msg], calls, text)
-    }
-
-    fn open_calls(&self, items: &[Value]) -> Vec<String> {
-        let answered: std::collections::HashSet<&str> = items
-            .iter()
-            .filter(|i| i.get("role").and_then(Value::as_str) == Some("tool"))
-            .filter_map(|i| i.get("tool_call_id").and_then(Value::as_str))
-            .collect();
-        items
-            .iter()
-            .filter(|i| i.get("role").and_then(Value::as_str) == Some("assistant"))
-            .flat_map(|i| i.get("tool_calls").and_then(Value::as_array).cloned().unwrap_or_default())
-            .filter_map(|c| c.get("id").and_then(Value::as_str).map(str::to_string))
-            .filter(|c| !answered.contains(c.as_str()))
-            .collect()
     }
 
     fn strip_images(&self, items: &mut [Value]) -> usize {

@@ -12,6 +12,8 @@ pub mod responses;
 
 use super::http::{self, NetError, PostError, ReadError, Streamed};
 use crate::pyjson;
+use rattlehand_core_calls::{repaired, Shape, Step};
+use rattlehand_core_sse as sse;
 use rattlehand_json::{json, Map, Value};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -127,10 +129,27 @@ pub trait Provider: Send + Sync {
     fn tool_result(&self, call_id: &str, output: &str) -> Value;
     /// (items to append, tool calls, reply text) from a normalized response.
     fn digest(&self, resp: &Value, keep_reasoning: bool) -> (Vec<Value>, Vec<Call>, String);
-    /// Call IDs that have no result yet (after an interrupt).
-    fn open_calls(&self, items: &[Value]) -> Vec<String>;
+    /// The calls and the results in an item, by their IDs (`id_text`).
+    fn shape(&self, item: &Value) -> Shape;
+    /// Items with an error result for each of these calls.
+    fn error_results(&self, ids: Vec<Value>, text: &str) -> Vec<Value>;
     /// Give every call without a result an error result in place (after a crash); returns how many.
-    fn pair_calls(&self, items: &mut Vec<Value>, text: &str) -> usize;
+    fn pair_calls(&self, items: &mut Vec<Value>, text: &str) -> usize {
+        let shapes: Vec<Shape> = items.iter().map(|item| self.shape(item)).collect();
+        let mut old: Vec<Option<Value>> = std::mem::take(items).into_iter().map(Some).collect();
+        let mut added = 0;
+        for step in repaired(&shapes) {
+            match step {
+                Step::Keep(place) => items.extend(old[place].take()),
+                Step::Add(ids) => {
+                    added += ids.len();
+                    let ids = ids.iter().map(|id| rattlehand_json::from_slice(id).unwrap_or(Value::Null)).collect();
+                    items.extend(self.error_results(ids, text));
+                }
+            }
+        }
+        added
+    }
     fn strip_images(&self, items: &mut [Value]) -> usize;
     fn strip_reasoning(&self, items: &mut Vec<Value>) -> usize;
     /// Drops the reasoning items that the API says it removed from the request, except those in `keep`.
@@ -270,61 +289,47 @@ pub fn host_of(api_base: &str) -> String {
 
 // ---- server-sent events ----------------------------------------------------------------------------------------- //
 
-/// (event, data) pairs from a server-sent-events stream.
+/// (event, data) pairs from a server-sent-events stream. The parser is the core's; this reads the lines and decodes.
 pub struct Sse<'a> {
     stream: &'a mut Streamed,
+    parser: sse::Parser,
     ended: bool,
     line_buf: Vec<u8>,
 }
 
 impl<'a> Sse<'a> {
     pub fn new(stream: &'a mut Streamed) -> Self {
-        Sse { stream, ended: false, line_buf: Vec::with_capacity(512) }
+        Sse { stream, parser: sse::new(), ended: false, line_buf: Vec::with_capacity(512) }
     }
 
     pub fn next_event(&mut self) -> Result<Option<(Option<String>, String)>, CallError> {
-        if self.ended {
-            return Ok(None);
-        }
-        let mut event: Option<String> = None;
-        let mut data = String::new();
-        let mut has_data = false;
-        loop {
+        let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+        let decoded = |event: sse::Event| (event.name.map(text), text(event.body));
+        while !self.ended {
+            let parser = std::mem::replace(&mut self.parser, sse::new());
             match self.stream.next_line_into(&mut self.line_buf) {
-                Ok(true) => {}
+                Ok(true) => {
+                    let (parser, events) = sse::feed(parser, &self.line_buf);
+                    self.parser = parser;
+                    // A line ends at most one event.
+                    if let Some(event) = events.into_iter().next() {
+                        return Ok(Some(decoded(event)));
+                    }
+                }
                 Ok(false) => {
                     self.ended = true;
-                    return Ok(if has_data { Some((event, data)) } else { None });
+                    return Ok(sse::finish(parser).map(decoded));
                 }
-                Err(e) => return Err(read_failure(e)),
-            }
-            let line = String::from_utf8_lossy(&self.line_buf);
-            let line = line.trim_end_matches(['\r', '\n']);
-            if line.is_empty() {
-                if has_data {
-                    return Ok(Some((event, data)));
-                }
-                event = None;
-                continue;
-            }
-            if line.starts_with(':') {
-                continue;
-            }
-            let (field, value) = line.split_once(':').unwrap_or((line, ""));
-            let value = value.strip_prefix(' ').unwrap_or(value);
-            match field {
-                "event" => event = Some(value.to_string()),
-                "data" => {
-                    if has_data {
-                        data.push('\n');
-                    }
-                    data.push_str(value);
-                    has_data = true;
-                }
-                _ => {}
+                Err(why) => return Err(read_failure(why)),
             }
         }
+        Ok(None)
     }
+}
+
+/// An ID as the core compares it: its JSON, since Python takes any value for one.
+fn id_text(id: Option<&Value>) -> Vec<u8> {
+    pyjson::dumps(id.unwrap_or(&Value::Null)).into_bytes()
 }
 
 fn read_failure(e: ReadError) -> CallError {

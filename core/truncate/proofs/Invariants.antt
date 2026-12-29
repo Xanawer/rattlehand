@@ -1,0 +1,25 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rattlehand_core_truncate.crate.given use characters-given, place-given, put-given
+use Rattle.rattlehand_core_truncate.specs as specs
+from RattleGenerated.Prelude use List, drop, length, take, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌
+
+abbrev pub characters {𝓁} : characters-given {𝓁, _}
+characters = record {
+  loop-i = λ now.
+    (now.i ≤ length now.text.now) × (now.count ≤ now.i) ×
+    (now.count ≡ specs.characters (take now.i now.text.now));
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub place {𝓁} : place-given {𝓁, _}
+place = record {
+  loop-i = λ now.
+    (now.i ≤ length now.text.now) × (now.seen ≤ now.i) × (now.seen ≤ now.wanted) ×
+    (now.seen ≡ specs.characters (take now.i now.text.now));
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub put {𝓁} : put-given {𝓁, _}
+put = record { loop-byte = λ now. now.out.old ++ now.byte-iterator ≡ now.args.out.old ++ now.text.now; }

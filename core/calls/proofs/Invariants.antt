@@ -1,0 +1,41 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rattlehand_core_calls.crate.given use
+    all_results-given, copied-given, has-given, put_open-given, repaired-given, same-given
+use Rattle.rattlehand_core_calls.specs as specs
+from RattleGenerated.Prelude use List, [], drop, length, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌
+
+abbrev pub same {𝓁} : same-given {𝓁, _}
+same = record {
+  loop-i = λ now.
+    (now.i ≤ length now.a.now) × (now.i ≤ length now.b.now) ×
+    (specs.same (drop now.i now.a.now) (drop now.i now.b.now) ≡ specs.same now.a.now now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub has {𝓁} : has-given {𝓁, _}
+has = record { loop-one = λ now. specs.has now.one-iterator now.id.now ≡ specs.has now.ids.now now.id.now; }
+
+abbrev pub copied {𝓁} : copied-given {𝓁, _}
+copied = record { loop-byte = λ now. now.out ++ now.byte-iterator ≡ now.text.now; }
+
+abbrev pub put_open {𝓁} : put_open-given {𝓁, _}
+put_open = record {
+  loop-call = λ now.
+    now.out ++ specs.unanswered now.results.now now.call-iterator ≡ now.args.out ++ specs.unanswered now.results.now now.calls.now;
+}
+
+abbrev pub all_results {𝓁} : all_results-given {𝓁, _}
+all_results = record {
+  loop-item = λ now. now.out ++ specs.results now.item-iterator ≡ specs.results now.items.now;
+  loop-id = λ now. now.out ++ (now.id-iterator ++ specs.results now.item-iterator) ≡ specs.results now.items.now;
+}
+
+abbrev pub repaired {𝓁} : repaired-given {𝓁, _}
+repaired = record {
+  loop-item = λ now.
+    (now.i + length now.item-iterator ≤ length now.items.now) ×
+    (now.steps ++ specs.plan now.results now.i now.waiting now.item-iterator
+      ≡ specs.plan (specs.results now.items.now) 0 [] now.items.now);
+}

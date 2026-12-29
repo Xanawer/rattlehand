@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import itertools
 import base64
+import copy
+import io
 import json
 import random
 import re
@@ -25,7 +27,7 @@ PROGRAM = sys.argv[1]
 sys.path.insert(0, str(Path(sys.argv[2]).resolve() / "src"))
 CASES, SEED = int((sys.argv[3:] or ["4000"])[0]), int((sys.argv[4:] or ["1"])[0])
 
-from freehand.runtime import agent, compaction, imagefiles, providers as p  # noqa: E402
+from freehand.runtime import agent, compaction, imagefiles, providers as p, shellenv  # noqa: E402
 
 # Include a call and its result, mixed content, a system note and an interrupted item. Only synthetic data.
 ITEMS = [
@@ -263,9 +265,74 @@ def functions(rng):
                compaction.serialize(items, SimpleNamespace(name=provider)))
 
 
+IDS = ["a", "b", "call_1", "é", None, 7]
+
+
+def transcript(rng, provider):
+    """Calls and results in any order, with some lost, repeated or without an ID, as an edited transcript may be."""
+    def some():
+        return [rng.choice(IDS) for _ in range(rng.randrange(3))]
+    items = []
+    for _ in range(rng.randrange(9)):
+        kind = rng.randrange(4)
+        if provider == p.RESPONSES:
+            name = rng.choice(["function_call", "function_call", "function_call_output", "reasoning", "message"])
+            items.append({"type": name, "call_id": rng.choice(IDS)} if rng.random() < .9 else {"type": name})
+        elif provider == p.CHAT:
+            calls = [{"id": i, "function": {"name": "bash"}} for i in some()]
+            items.append([{"role": "assistant", "tool_calls": calls}, {"role": "assistant", "content": "x"},
+                          {"role": "tool", "tool_call_id": rng.choice(IDS), "content": "y"},
+                          {"role": "user", "content": "z", "tool_calls": calls}][kind])
+        else:
+            calls = [{"type": "tool_use", "id": i} for i in some()] + ["text", {"type": "text", "text": "x"}]
+            results = [{"type": "tool_result", "tool_use_id": i} for i in some()]
+            items.append([{"role": "assistant", "content": calls}, {"role": "assistant", "content": "x"},
+                          {"role": "user", "content": results}, {"role": "user", "content": calls}][kind])
+    return items
+
+
+def core(rng):
+    """The functions that are proved, with what the shell adds to them."""
+    def text(pieces, most):
+        return "".join(rng.choice(pieces) for _ in range(rng.randrange(most)))
+    def patterns():
+        return [text([*"**?[]!-aAbBcCzÉß_", "KEY", "[!", "[a-c]", "a-"], 8) for _ in range(rng.randrange(3))]
+    for _ in range(CASES):
+        letters = text(["a", "é", "世", "🙂", "\n", "long "], 30)
+        limit = rng.randrange(-2, 30)
+        yield (SimpleNamespace(op="truncate", text=letters, limit=limit), agent.truncate_middle(letters, limit, "/out.txt"))
+        env = {text([*"aAbBcCzéßſ-[]!_*?", "KEY", "secret", "Token", "HOME", "PATH"], 6): str(i) for i in range(6)}
+        policy = {"inherit": rng.choice(["all", "ALL", "core", "None", None, "", 3]),
+                  "ignore_default_excludes": rng.choice([True, False, None, 0]),
+                  "exclude": rng.choice([patterns(), patterns(), None, "ab", {"*b": 1}, ["a", 1]]),
+                  "include_only": rng.choice([patterns(), None, []]),
+                  "set": rng.choice([None, {}, {rng.choice([*env, "NEW"]): rng.choice(
+                      ["x", "", None, True, 1, 1.5, 1e22, [1, "a'b", None], {"k": [False]}])}])}
+        policy = {k: v for k, v in policy.items() if rng.random() < .6}
+        yield SimpleNamespace(op="filter", env=env, policy=policy), shellenv.filter_env(env, policy)
+        # One pattern with brackets, against every name that is near it.
+        letters = "[]!-ABC*?\\^"
+        inside = "".join(rng.choice(letters) for _ in range(rng.randrange(6)))
+        pattern = rng.choice(["[", "[!", "A[", "*["]) + inside + rng.choice(["]", "]", "]*", "]B", ""])
+        env = {a + b: "" for a in letters + "D" for b in ["", *letters]}
+        policy = {rng.choice(["exclude", "include_only"]): [pattern]}
+        yield SimpleNamespace(op="filter", env=env, policy=policy), shellenv.filter_env(env, policy)
+        provider = rng.choice([p.RESPONSES, p.CHAT, p.ANTHROPIC])
+        items = transcript(rng, provider)
+        after = copy.deepcopy(items)
+        added = p.get(provider).pair_calls(after, "lost")
+        yield SimpleNamespace(op="pair", items=items, provider=provider), [added, after]
+        stream = text(["data:", "data", "event:", "event: x", " ", ":", "\n", "\n", "\n\n", "\r\n", "\r", "é", "id: 3", "x"], 25)
+        ends = sorted(rng.randrange(len(stream) + 1) for _ in range(rng.randrange(4)))
+        chunks = [stream[a:b] for a, b in zip([0, *ends], [*ends, len(stream)])]
+        yield (SimpleNamespace(op="events", chunks=chunks),
+               [list(event) for event in p.iter_sse(io.BytesIO(stream.encode()))])
+
+
 def compare(root):
     (root / "edited").mkdir()
-    rows = [*cases(), *edited_transcripts(root / "edited"), *whole_images(root), *functions(random.Random(SEED))]
+    rows = [*cases(), *edited_transcripts(root / "edited"), *whole_images(root), *functions(random.Random(SEED)),
+            *core(random.Random(SEED))]
     for row, _ in rows:
         row.h = str(getattr(row, "h", ""))
     result = subprocess.run([PROGRAM], input="".join(json.dumps(vars(row)) + "\n" for row, _ in rows), text=True,

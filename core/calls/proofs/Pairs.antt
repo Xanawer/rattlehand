@@ -1,0 +1,169 @@
+-- What the plan keeps and what it adds.
+
+use Rattle.rattlehand_core_calls.specs as specs
+from Rattle.rattlehand_core_calls.types use Add, Keep, Shape, Step
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, drop, eqb, false, inl, inr, length, refl, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, has_some
+from native.List use drop_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub same-short : (a b : List ℕ) (i : ℕ) → i < length a → length b ≤ i → specs.same (drop i a) (drop i b) ≡ false
+same-short a b i inside past =
+    let (_, at) = has_some a i inside in grind (drop_next a i at, drop_of_length-le b past)
+
+pub same-end : (b : List ℕ) (i : ℕ) → i ≤ length b → specs.same [] (drop i b) ≡ eqb i (length b)
+same-end b i inside =
+    let cases : (i < length b) ⊎ (length b ≤ i) = omega in
+    elim cases
+      [ inl less ↦ let (_, at) = has_some b i less in grind (drop_next b i at, less)
+      | inr past ↦ grind (drop_of_length-le b past, inside, past) ]
+
+same-self : (a : List ℕ) → specs.same a a ≡ true
+same-self [] = refl
+same-self (x ∷ a) = grind (same-self a)
+
+same-is : (a b : List ℕ) → specs.same a b ≡ true → a ≡ b
+same-is [] [] _ = refl
+same-is [] (_ ∷ _) never = absurd (grind (never))
+same-is (_ ∷ _) [] never = absurd (grind (never))
+same-is (x ∷ a) (y ∷ b) is-so =
+    let heads : x ≡ y = grind (is-so) in
+    let tails : specs.same a b ≡ true = grind (is-so) in
+    grind (heads, same-is a b tails)
+
+has-in : (ids : List (List ℕ)) (id : List ℕ) → specs.has ids id ≡ true → specs.In id ids
+has-in [] id never = absurd (grind (never))
+has-in (one ∷ rest) id is-so = go (has-in rest id) (specs.same one id) refl
+  where
+    go : (specs.has rest id ≡ true → specs.In id rest) → (test : Bool) → specs.same one id ≡ test → specs.In id (one ∷ rest)
+    go later true is = inl (same-is one id is)
+    go later false is = inr (later (grind (is-so, is)))
+
+in-has : (ids : List (List ℕ)) (id : List ℕ) → specs.In id ids → specs.has ids id ≡ true
+in-has [] id never = absurd never
+in-has (one ∷ rest) id (inl is) = grind (same-self id, is)
+in-has (one ∷ rest) id (inr later) = grind (in-has rest id later)
+
+in-front : (id : List ℕ) (front back : List (List ℕ)) → specs.In id front → specs.In id (front ++ back)
+in-front id [] back never = absurd never
+in-front id (one ∷ rest) back (inl is) = inl is
+in-front id (one ∷ rest) back (inr later) = inr (in-front id rest back later)
+
+in-back : (id : List ℕ) (front back : List (List ℕ)) → specs.In id back → specs.In id (front ++ back)
+in-back id [] back is = is
+in-back id (one ∷ rest) back is = inr (in-back id rest back is)
+
+in-either : (id : List ℕ) (front back : List (List ℕ))
+    → specs.In id (front ++ back) → specs.In id front ⊎ specs.In id back
+in-either id [] back is = inr is
+in-either id (one ∷ rest) back (inl is) = inl (inl is)
+in-either id (one ∷ rest) back (inr later) =
+    elim (in-either id rest back later) [ inl front ↦ inl (inr front) | inr back ↦ inr back ]
+
+in-unanswered : (results calls : List (List ℕ)) (id : List ℕ)
+    → specs.In id calls → specs.In id results ⊎ specs.In id (specs.unanswered results calls)
+in-unanswered results [] id never = absurd never
+in-unanswered results (call ∷ rest) id (inl is) = go (specs.has results call) refl
+  where
+    go : (test : Bool) → specs.has results call ≡ test
+        → specs.In id results ⊎ specs.In id (cond test [] (call ∷ []) ++ specs.unanswered results rest)
+    go true has = inl (has-in results id (ap (specs.has results) (sym is) ∙ has))
+    go false _ = inr (inl is)
+in-unanswered results (call ∷ rest) id (inr later) =
+    elim (in-unanswered results rest id later)
+      [ inl result ↦ inl result
+      | inr unanswered ↦ inr (in-back id (cond (specs.has results call) [] (call ∷ [])) (specs.unanswered results rest) unanswered) ]
+
+unanswered-in : (results calls : List (List ℕ)) (id : List ℕ)
+    → specs.In id (specs.unanswered results calls) → specs.In id calls × ¬ (specs.In id results)
+unanswered-in results [] id never = absurd never
+unanswered-in results (call ∷ rest) id is = go (unanswered-in results rest id) (specs.has results call) refl is
+  where
+    go : (specs.In id (specs.unanswered results rest) → specs.In id rest × ¬ (specs.In id results))
+        → (test : Bool) → specs.has results call ≡ test
+        → specs.In id (cond test [] (call ∷ []) ++ specs.unanswered results rest)
+        → specs.In id (call ∷ rest) × ¬ (specs.In id results)
+    go rest-in true _ found = let (called , missing) = rest-in found in (inr called, missing)
+    go rest-in false isnt (inl is) =
+        (inl is, λ result. absurd (grind (in-has results id result, ap (specs.has results) is, isnt)))
+    go rest-in false _ (inr found) = let (called , missing) = rest-in found in (inr called, missing)
+
+pub kept-append : (one other : List Step) → specs.kept (one ++ other) ≡ specs.kept one ++ specs.kept other
+kept-append [] other = refl
+kept-append (Keep i ∷ rest) other = ap (λ later. i ∷ later) (kept-append rest other)
+kept-append (Add ids ∷ rest) other = kept-append rest other
+
+pub added-append : (one other : List Step) → specs.added (one ++ other) ≡ specs.added one ++ specs.added other
+added-append [] other = refl
+added-append (Keep i ∷ rest) other = added-append rest other
+added-append (Add ids ∷ rest) other = ap (λ later. ids ++ later) (added-append rest other) ∙ sym (append_assoc ids _ _)
+
+kept-adding : (ids : List (List ℕ)) → specs.kept (specs.adding ids) ≡ []
+kept-adding [] = refl
+kept-adding (_ ∷ _) = refl
+
+added-adding : (ids : List (List ℕ)) → specs.added (specs.adding ids) ≡ ids
+added-adding [] = refl
+added-adding (id ∷ rest) = append-nil (id ∷ rest)
+
+pub plan-kept : (results : List (List ℕ)) (i : ℕ) (waiting : List (List ℕ)) (items : List Shape)
+    → specs.kept (specs.plan results i waiting items) ≡ specs.places i items
+plan-kept results i waiting [] = kept-adding waiting
+plan-kept results i waiting (item ∷ rest) = go (λ more. plan-kept results (i + 1) more rest) item.joins
+  where
+    go : ((more : List (List ℕ)) → specs.kept (specs.plan results (i + 1) more rest) ≡ specs.places (i + 1) rest)
+        → (joins : Bool)
+        → specs.kept (cond joins [] (specs.adding waiting)
+            ++ Keep i ∷ specs.plan results (i + 1) (cond joins waiting [] ++ specs.unanswered results item.calls) rest)
+          ≡ i ∷ specs.places (i + 1) rest
+    go later true = ap (λ places. i ∷ places) (later (waiting ++ specs.unanswered results item.calls))
+    go later false =
+        kept-append (specs.adding waiting) _
+        ∙ ap (λ front. front ++ i ∷ specs.kept (specs.plan results (i + 1) (specs.unanswered results item.calls) rest)) (kept-adding waiting)
+        ∙ ap (λ places. i ∷ places) (later (specs.unanswered results item.calls))
+
+unanswered-append : (results one other : List (List ℕ))
+    → specs.unanswered results (one ++ other) ≡ specs.unanswered results one ++ specs.unanswered results other
+unanswered-append results [] other = refl
+unanswered-append results (call ∷ more) other =
+    ap (λ later. cond (specs.has results call) [] (call ∷ []) ++ later) (unanswered-append results more other)
+    ∙ sym (append_assoc (cond (specs.has results call) [] (call ∷ [])) _ _)
+
+-- What gets a new result: the calls that waited and those of the items that have none.
+pub plan-added : (results : List (List ℕ)) (i : ℕ) (waiting : List (List ℕ)) (items : List Shape)
+    → specs.added (specs.plan results i waiting items) ≡ waiting ++ specs.unanswered results (specs.calls items)
+plan-added results i waiting [] = added-adding waiting ∙ sym (append-nil waiting)
+plan-added results i waiting (item ∷ rest) = go (λ more. plan-added results (i + 1) more rest) item.joins
+  where
+    go : ((more : List (List ℕ))
+            → specs.added (specs.plan results (i + 1) more rest) ≡ more ++ specs.unanswered results (specs.calls rest))
+        → (joins : Bool)
+        → specs.added (cond joins [] (specs.adding waiting)
+            ++ Keep i ∷ specs.plan results (i + 1) (cond joins waiting [] ++ specs.unanswered results item.calls) rest)
+          ≡ waiting ++ specs.unanswered results (item.calls ++ specs.calls rest)
+    go later true =
+        later (waiting ++ specs.unanswered results item.calls)
+        ∙ append_assoc waiting _ _
+        ∙ ap (λ more. waiting ++ more) (sym (unanswered-append results item.calls (specs.calls rest)))
+    go later false =
+        added-append (specs.adding waiting) _
+        ∙ ap (λ front. front ++ specs.added (specs.plan results (i + 1) (specs.unanswered results item.calls) rest)) (added-adding waiting)
+        ∙ ap (λ more. waiting ++ more)
+            (later (specs.unanswered results item.calls) ∙ sym (unanswered-append results item.calls (specs.calls rest)))
+
+pub plan-paired : (items : List Shape) (id : List ℕ) → specs.In id (specs.calls items)
+    → specs.In id (specs.results items) ⊎ specs.In id (specs.added (specs.plan (specs.results items) 0 [] items))
+plan-paired items id is =
+    elim (in-unanswered (specs.results items) (specs.calls items) id is)
+      [ inl result ↦ inl result
+      | inr unanswered ↦ inr (subst (specs.In id) (sym (plan-added (specs.results items) 0 [] items)) unanswered) ]
+
+pub plan-needed : (items : List Shape) (id : List ℕ)
+    → specs.In id (specs.added (specs.plan (specs.results items) 0 [] items))
+    → specs.In id (specs.calls items) × ¬ (specs.In id (specs.results items))
+plan-needed items id is =
+    unanswered-in (specs.results items) (specs.calls items) id
+      (subst (specs.In id) (plan-added (specs.results items) 0 [] items) is)

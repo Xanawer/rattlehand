@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Chunks
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.rattlehand_core_sse.crate.needs use field-returns-then-i-len-goal
+from Rattle.rattlehand_core_sse.crate.proofs.Chunks use field-short, run-append, trim-other, trim-return
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, length, refl, take, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌,
+    ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.List use drop_of_length-le, get_elem?, take-length
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic =
+    (auto, append-nil, append_assoc, drop_next, drop_of_length-le, run-append, take-length, take_next, trim-other, trim-return)
+
+pub field-returns-then-i-len {𝓁} : field-returns-then-i-len-goal {𝓁}
+field-returns-then-i-len known =
+    grind (field-short known.args.key.now known.args.line.now known.loop-i.i, known.loop-i.invariant)

@@ -6,7 +6,7 @@
 //! the same request to /v1/messages and assembles the streamed message the way the SDK does.
 
 use super::{
-    data_url, deployment, post, with_header_retry, Answer, Call, CallError, Hooks, Provider, Request, Sse,
+    data_url, deployment, id_text, post, with_header_retry, Answer, Call, CallError, Hooks, Provider, Request, Shape, Sse,
     IMAGE_REMOVED,
 };
 use crate::imagefiles::{self, image_mime};
@@ -570,35 +570,27 @@ impl Provider for Anthropic {
         items.push(self.note(text));
     }
 
-    /// Missing results go in a user message right after their assistant message. On the wire it is joined with the
-    /// results that follow (`joined_results`), and the API merges it with a user message after it, so the
-    /// tool_result blocks come first, as they must.
-    fn pair_calls(&self, items: &mut Vec<Value>, text: &str) -> usize {
-        let missing: std::collections::HashSet<String> = self.open_calls(items).into_iter().collect();
-        let mut added = 0;
-        let mut i = 0;
-        while i < items.len() {
-            let ids: Vec<String> = match (role(&items[i]), items[i].get("content")) {
-                ("assistant", Some(Value::Array(c))) => c
-                    .iter()
-                    .filter(|b| ty(b) == "tool_use")
-                    .filter_map(|b| b.get("id").and_then(Value::as_str).map(str::to_string))
-                    .collect(),
-                _ => vec![],
-            };
-            let blocks: Vec<Value> = ids
-                .iter()
-                .filter(|t| missing.contains(*t))
-                .map(|t| json!({"type": "tool_result", "tool_use_id": t, "content": text, "is_error": true}))
-                .collect();
-            if !blocks.is_empty() {
-                added += blocks.len();
-                items.insert(i + 1, json!({"role": "user", "content": blocks}));
-                i += 1;
-            }
-            i += 1;
+    fn shape(&self, item: &Value) -> Shape {
+        let ids = |from: &str, kind: &str, key: &str| -> Vec<Vec<u8>> {
+            let blocks = item.get("content").and_then(Value::as_array).filter(|_| role(item) == from);
+            blocks.into_iter().flatten().filter(|block| ty(block) == kind).map(|block| id_text(block.get(key))).collect()
+        };
+        Shape {
+            calls: ids("assistant", "tool_use", "id"),
+            results: ids("user", "tool_result", "tool_use_id"),
+            joins: false,
         }
-        added
+    }
+
+    /// One user message right after their assistant message. On the wire it is joined with the results that follow
+    /// (`joined_results`), and the API merges it with a user message after it, so the tool_result blocks come first, as
+    /// they must.
+    fn error_results(&self, ids: Vec<Value>, text: &str) -> Vec<Value> {
+        let blocks: Vec<Value> = ids
+            .into_iter()
+            .map(|id| json!({"type": "tool_result", "tool_use_id": id, "content": text, "is_error": true}))
+            .collect();
+        vec![json!({"role": "user", "content": blocks})]
     }
 
     fn tool_result(&self, call_id: &str, output: &str) -> Value {
@@ -640,26 +632,6 @@ impl Provider for Anthropic {
             .collect();
         let items = if blocks.is_empty() { vec![] } else { vec![json!({"role": "assistant", "content": blocks})] };
         (items, calls, text)
-    }
-
-    fn open_calls(&self, items: &[Value]) -> Vec<String> {
-        let blocks_of = |r: &'static str| {
-            items
-                .iter()
-                .filter(move |i| role(i) == r)
-                .filter_map(|i| i.get("content").and_then(Value::as_array))
-                .flatten()
-        };
-        let answered: std::collections::HashSet<&str> = blocks_of("user")
-            .filter(|b| ty(b) == "tool_result")
-            .filter_map(|b| b.get("tool_use_id").and_then(Value::as_str))
-            .collect();
-        blocks_of("assistant")
-            .filter(|b| ty(b) == "tool_use")
-            .filter_map(|b| b.get("id").and_then(Value::as_str))
-            .filter(|id| !answered.contains(id))
-            .map(str::to_string)
-            .collect()
     }
 
     fn strip_images(&self, items: &mut [Value]) -> usize {

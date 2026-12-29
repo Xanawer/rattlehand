@@ -1,0 +1,17 @@
+{
+  "name": "rattlehand_core_check",
+  "version": "0.1.0",
+  "crates": {
+    "rattlehand_core_check": {
+      "path": ".",
+      "deps": [
+        "std", "rattlehand_json", "rattlehand_core_sse", "rattlehand_core_truncate", "rattlehand_core_environment",
+        "rattlehand_core_calls"
+      ]
+    }
+  },
+  "packages": {
+    "rattlehand_json": {"version": "0.1.0", "path": "../json"},
+    "rattlehand_core": {"version": "0.1.0", "path": "../core"}
+  }
+}
