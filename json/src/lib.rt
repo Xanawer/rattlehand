@@ -1,4 +1,5 @@
-//! JSON for Rattlehand: the writer is proved, the reader is to be, and the methods that the ported code calls are in
+//! JSON for Rattlehand: the writer and the reader are proved, with the promise that what one
+//! writes the other reads back as the same value. The methods that the ported code calls are in
 //! `access.rs` and `python.rs`. Its names follow `serde_json`, which FreehandR uses, and its text follows
 //! Python's `json`, which Freehand uses.
 

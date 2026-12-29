@@ -1,0 +1,879 @@
+-- Reading back what the writer made gives the same value.
+--
+-- A number is complete only when the byte after it comes, so nothing is said of the state after a value. What is said is
+-- that the rest of the text has the same outcome as if the value were already in its place.
+
+use Rattle.rattlehand_json.specs as specs
+use Rattle.rattlehand_json.specs.Values as plain
+use Rattle.rattlehand_json.specs.Reading as reading
+from Rattle.rattlehand_json.crate.proofs.Steps use popped-last, same-is, same-self
+from Rattle.rattlehand_json.types use
+    After, Array, Bool as Boolean, Broken, Colon, Compact, Digits, Done, Escape, Exponent, Fields, First, FirstName, Fraction,
+    Items, Lines, Map, Map-pair-list, Map-pair-list-back, Map-pair-list-cons, Map-pair-list-nil,
+    Map-pair-list-view, Map-pair-list-view-back, Map-pair-make, Mark, MarkSign, Name, Null, Number, Object, Point, Sign,
+    Spaced, Start, String, Text, Unicode, Value, Value-list, Value-list-back, Value-list-cons,
+    Value-list-nil, Value-list-view, Value-list-view-back, Whole, Word, Zero, make, read-Chars, read-Fault, read-Frame,
+    read-Mode, read-Part, read-State, write-Layout
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Text.Str use test_ascii
+from Rattle.core.specs.Text.Str use is_utf8
+from RattleGenerated.Prelude use
+    Bool, List, None, Ok, Option, Some, [], cond, eqb, false, inl, inr, leb, length, ltb, refl, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌,
+    ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use length-append
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- From `one` at `at`, the text has the outcome that `rest` has from `other`.
+pub data Reaches (one : read-State) (at : ℕ) (text : List ℕ) (other : read-State) (rest : List ℕ) : Type 0 where
+  reach : (later : ℕ) → reading.outcome one at text ≡ reading.outcome other later rest → Reaches one at text other rest
+
+after-that : {one two three : read-State} {at later : ℕ} {a b c : List ℕ}
+    → reading.outcome one at a ≡ reading.outcome two later b → Reaches two later b three c → Reaches one at a three c
+after-that is (reach last is-too) = reach last (is ∙ is-too)
+
+then : {one two three : read-State} {at : ℕ} {a b c : List ℕ}
+    → Reaches one at a two b → ((later : ℕ) → Reaches two later b three c) → Reaches one at a three c
+then (reach later is) more = after-that is (more later)
+
+along : {one other : read-State} {at : ℕ} {a b rest : List ℕ} → a ≡ b → Reaches one at b other rest → Reaches one at a other rest
+along {one = one} {at = at} same (reach later is) = reach later (ap (reading.outcome one at) same ∙ is)
+
+into : {one two three : read-State} {at : ℕ} {text rest : List ℕ} → two ≡ three
+    → Reaches one at text two rest → Reaches one at text three rest
+into {rest = rest} same (reach later is) = reach later (is ∙ ap (λ it. reading.outcome it later rest) same)
+
+byte : (one : read-State) {other : read-State} (at char : ℕ) (rest : List ℕ) → reading.step one at char ≡ other
+    → Reaches one at (char ∷ rest) other rest
+byte one at char rest is = reach (at + 1) (ap (λ it. reading.outcome it (at + 1) rest) is)
+
+-- Blanks
+
+abbrev pub blanks : List ℕ → Bool
+blanks [] = true
+blanks (char ∷ rest) = reading.blank char && blanks rest
+
+and-left : (a b : Bool) → (a && b) ≡ true → a ≡ true
+and-left true b is = refl
+and-left false b is = is
+
+and-right : (a b : Bool) → (a && b) ≡ true → b ≡ true
+and-right true b is = is
+and-right false b is = absurd (grind (is))
+
+skip : (stay : read-State) → ((at char : ℕ) → reading.blank char ≡ true → reading.step stay at char ≡ stay)
+    → (at : ℕ) (space rest : List ℕ) → blanks space ≡ true → Reaches stay at (space ++ rest) stay rest
+skip stay stays at [] rest is = reach at refl
+skip stay stays at (char ∷ space) rest is =
+    then (byte stay at char (space ++ rest) (stays at char (and-left (reading.blank char) (blanks space) is)))
+      (λ later. skip stay stays later space rest (and-right (reading.blank char) (blanks space) is))
+
+skip-start : (stack : List read-Frame) (at char : ℕ) → reading.blank char ≡ true
+    → reading.step (reading.state stack Start) at char ≡ reading.state stack Start
+skip-start stack at char is = ap (λ it. cond it (reading.state stack Start) (reading.begin stack at char)) is
+
+skip-first : (stack : List read-Frame) (at char : ℕ) → reading.blank char ≡ true
+    → reading.step (reading.state stack First) at char ≡ reading.state stack First
+skip-first stack at char is =
+    ap (λ it. cond it (reading.state stack First)
+          (cond (eqb char 93) (reading.after stack at char) (reading.begin stack at char))) is
+
+skip-first_name : (stack : List read-Frame) (at char : ℕ) → reading.blank char ≡ true
+    → reading.step (reading.state stack FirstName) at char ≡ reading.state stack FirstName
+skip-first_name stack at char is =
+    ap (λ it. cond it (reading.state stack FirstName)
+          (cond (eqb char 125) (reading.after stack at char) (reading.name_or stack at char))) is
+
+skip-name : (stack : List read-Frame) (at char : ℕ) → reading.blank char ≡ true
+    → reading.step (reading.state stack Name) at char ≡ reading.state stack Name
+skip-name stack at char is = ap (λ it. cond it (reading.state stack Name) (reading.name_or stack at char)) is
+
+skip-after : (stack : List read-Frame) (at char : ℕ) → reading.blank char ≡ true
+    → reading.step (reading.state stack After) at char ≡ reading.state stack After
+skip-after stack at char is =
+    ap (λ it. cond it (reading.state stack After) (reading.after_in (reading.popped stack) at char)) is
+
+spaces-blank : (n : ℕ) → blanks (specs.spaces n) ≡ true
+spaces-blank zero = refl
+spaces-blank (suc n) = spaces-blank n
+
+-- What the layout puts after a comma, before the first item, before the closing bracket and after a colon.
+abbrev pub pad : (layout : write-Layout) (depth : ℕ) → List ℕ
+pad Spaced _ = 32 ∷ []
+pad Compact _ = []
+pad Lines depth = specs.line depth
+
+pad-blank : (layout : write-Layout) (depth : ℕ) → blanks (pad layout depth) ≡ true
+pad-blank Spaced _ = refl
+pad-blank Compact _ = refl
+pad-blank Lines depth = spaces-blank depth
+
+before-is : (layout : write-Layout) (depth : ℕ) → specs.before layout false depth ≡ 44 ∷ pad layout depth
+before-is Spaced _ = refl
+before-is Compact _ = refl
+before-is Lines _ = refl
+
+first-blank : (layout : write-Layout) (depth : ℕ) → blanks (specs.before layout true depth) ≡ true
+first-blank Spaced _ = refl
+first-blank Compact _ = refl
+first-blank Lines depth = spaces-blank depth
+
+end-blank : (layout : write-Layout) (depth : ℕ) → blanks (specs.end layout false depth) ≡ true
+end-blank Spaced _ = refl
+end-blank Compact _ = refl
+end-blank Lines depth = spaces-blank depth
+
+empty-end : (layout : write-Layout) (depth : ℕ) → specs.end layout true depth ≡ []
+empty-end Spaced _ = refl
+empty-end Compact _ = refl
+empty-end Lines _ = refl
+
+abbrev pub colon_pad : write-Layout → List ℕ
+colon_pad Spaced = 32 ∷ []
+colon_pad Compact = []
+colon_pad Lines = 32 ∷ []
+
+colon-is : (layout : write-Layout) → specs.colon layout ≡ 58 ∷ colon_pad layout
+colon-is Spaced = refl
+colon-is Compact = refl
+colon-is Lines = refl
+
+colon-blank : (layout : write-Layout) → blanks (colon_pad layout) ≡ true
+colon-blank Spaced = refl
+colon-blank Compact = refl
+colon-blank Lines = refl
+
+-- A value in its place
+
+place-items : (stack : List read-Frame) (items : List Value) (value : Value)
+    → reading.place (stack ++ Items items ∷ []) value ≡ reading.state (stack ++ Items (items ++ value ∷ []) ∷ []) After
+place-items stack items value = ap (λ it. reading.place_in it value) (popped-last stack (Items items))
+
+place-fields : (stack : List read-Frame) (map : Map) (name : List ℕ) (value : Value)
+    → reading.place (stack ++ Fields map name ∷ []) value
+      ≡ reading.state (stack ++ Fields (reading.insert map name value) [] ∷ []) After
+place-fields stack map name value = ap (λ it. reading.place_in it value) (popped-last stack (Fields map name))
+
+-- After a value is in its place, the reader is done or waits for a comma, so these two agree.
+placed-next : (popped : Option (List read-Frame × read-Frame)) (value : Value) (at char : ℕ)
+    → reading.next (reading.place_in popped value) at char ≡ reading.step (reading.place_in popped value) at char
+placed-next None value at char = refl
+placed-next (Some (stack , Items items)) value at char = refl
+placed-next (Some (stack , Fields map name)) value at char = refl
+
+placed-finish : (popped : Option (List read-Frame × read-Frame)) (value : Value) (at : ℕ)
+    → reading.finish_mode (reading.place_in popped value).mode at ≡ reading.finish (reading.place_in popped value) at
+placed-finish None value at = refl
+placed-finish (Some (stack , Items items)) value at = refl
+placed-finish (Some (stack , Fields map name)) value at = refl
+
+-- Numbers
+
+-- What may come after a value in a list, an object or on its own: nothing, or `,`, `]`, `}` or a newline.
+abbrev pub follows : List ℕ → Bool
+follows [] = true
+follows (char ∷ _) = eqb char 44 || (eqb char 93 || (eqb char 125 || eqb char 10))
+
+abbrev pub is_whole : read-Part → Bool
+is_whole Sign = false
+is_whole Zero = true
+is_whole Whole = true
+is_whole Point = false
+is_whole Fraction = true
+is_whole Mark = false
+is_whole MarkSign = false
+is_whole Exponent = true
+
+completes-end : (part : read-Part) → plain.completes part [] ≡ is_whole part
+completes-end Sign = refl
+completes-end Zero = refl
+completes-end Whole = refl
+completes-end Point = refl
+completes-end Fraction = refl
+completes-end Mark = refl
+completes-end MarkSign = refl
+completes-end Exponent = refl
+
+turn-over : (stack : List read-Frame) (part : read-Part) (begun char : ℕ) (rest : List ℕ)
+    → is_whole part ≡ true → follows (char ∷ rest) ≡ true → reading.turn stack part begun char ≡ reading.Over
+turn-over stack Sign begun char rest whole end = absurd (grind (whole))
+turn-over stack Point begun char rest whole end = absurd (grind (whole))
+turn-over stack Mark begun char rest whole end = absurd (grind (whole))
+turn-over stack MarkSign begun char rest whole end = absurd (grind (whole))
+turn-over stack Zero begun char rest whole end = grind
+turn-over stack Whole begun char rest whole end = grind
+turn-over stack Fraction begun char rest whole end = grind
+turn-over stack Exponent begun char rest whole end = grind
+
+turn-more : (stack : List read-Frame) (part : read-Part) (begun char : ℕ) (rest : List ℕ)
+    → plain.completes part (char ∷ rest) ≡ true
+    → (next : read-Part) × (reading.turn stack part begun char ≡ reading.More next) × (plain.completes next rest ≡ true)
+      × (char < 128)
+turn-more stack Sign begun char rest is = (cond (eqb char 48) Zero Whole, grind, grind, grind)
+turn-more stack Zero begun char rest is = (cond (eqb char 46) Point Mark, grind, grind, grind)
+turn-more stack Whole begun char rest is =
+    (cond (reading.digit char) Whole (cond (eqb char 46) Point Mark), grind, grind, grind)
+turn-more stack Point begun char rest is = (Fraction, grind, grind, grind)
+turn-more stack Fraction begun char rest is = (cond (reading.digit char) Fraction Mark, grind, grind, grind)
+turn-more stack Mark begun char rest is = (cond (reading.digit char) Exponent MarkSign, grind, grind, grind)
+turn-more stack MarkSign begun char rest is = (Exponent, grind, grind, grind)
+turn-more stack Exponent begun char rest is = (Exponent, grind, grind, grind)
+
+abbrev pub number_value : List ℕ → Value
+number_value text = Number (record { text = text })
+
+number-is : (stack : List read-Frame) (text : List ℕ) (at : ℕ) → is_utf8 text ≡ true
+    → reading.number_of stack text at ≡ reading.place stack (number_value text)
+number-is stack text at is =
+    ap (λ it. cond it (reading.place stack (number_value text)) (reading.fault stack Rattle.rattlehand_json.types.Encoding at)) is
+
+abbrev pub ascii : List ℕ → Bool
+ascii [] = true
+ascii (char ∷ rest) = ltb char 128 && ascii rest
+
+ascii-utf8 : (text : List ℕ) → ascii text ≡ true → is_utf8 text ≡ true
+ascii-utf8 [] is = refl
+ascii-utf8 (char ∷ rest) is =
+    let small : char < 128 = grind (is) in
+    test_ascii char rest small ∙ ascii-utf8 rest (and-right (ltb char 128) (ascii rest) is)
+
+ascii-more : (text : List ℕ) (char : ℕ) → ascii text ≡ true → char < 128 → ascii (text ++ char ∷ []) ≡ true
+ascii-more [] char is small = grind (small)
+ascii-more (first ∷ rest) char is small =
+    grind (is, ascii-more rest char (and-right (ltb first 128) (ascii rest) is) small)
+
+complete-is : (stack : List read-Frame) (text : List ℕ) (part : read-Part) (begun : ℕ) → is_whole part ≡ true
+    → reading.complete stack text part begun ≡ reading.number_of stack text begun
+complete-is stack text Sign begun whole = absurd (grind (whole))
+complete-is stack text Point begun whole = absurd (grind (whole))
+complete-is stack text Mark begun whole = absurd (grind (whole))
+complete-is stack text MarkSign begun whole = absurd (grind (whole))
+complete-is stack text Zero begun whole = refl
+complete-is stack text Whole begun whole = refl
+complete-is stack text Fraction begun whole = refl
+complete-is stack text Exponent begun whole = refl
+
+-- A number that is whole ends where the text ends or where a byte comes that can't belong to it.
+number-ends : (stack : List read-Frame) (text : List ℕ) (part : read-Part) (begun at : ℕ) (rest : List ℕ)
+    → is_whole part ≡ true → follows rest ≡ true → is_utf8 text ≡ true
+    → Reaches (reading.state stack (Digits text part begun)) at rest (reading.place stack (number_value text)) rest
+number-ends stack text part begun at [] whole end utf8 =
+    reach at
+      (ap (λ it. reading.finish_mode it.mode at) (complete-is stack text part begun whole ∙ number-is stack text begun utf8)
+        ∙ placed-finish (reading.popped stack) (number_value text) at)
+number-ends stack text part begun at (char ∷ rest) whole end utf8 =
+    reach at
+      (ap (λ it. reading.outcome it (at + 1) rest)
+        (ap (reading.turned stack text begun at char) (turn-over stack part begun char rest whole end)
+          ∙ ap (λ it. reading.next it at char) (number-is stack text begun utf8)
+          ∙ placed-next (reading.popped stack) (number_value text) at char))
+
+digits : (stack : List read-Frame) (text more : List ℕ) (part : read-Part) (begun at : ℕ) (rest : List ℕ)
+    → plain.completes part more ≡ true → follows rest ≡ true → ascii text ≡ true
+    → Reaches (reading.state stack (Digits text part begun)) at (more ++ rest)
+        (reading.place stack (number_value (text ++ more))) rest
+digits stack text [] part begun at rest is end small =
+    into (ap (λ it. reading.place stack (number_value it)) (sym (append-nil text)))
+      (number-ends stack text part begun at rest (sym (completes-end part) ∙ is) end (ascii-utf8 text small))
+digits stack text (char ∷ more) part begun at rest is end small =
+    let (next , turns , goes_on , low) = turn-more stack part begun char more is in
+    into (ap (λ it. reading.place stack (number_value it)) (append_assoc text (char ∷ []) more))
+      (then
+        (byte (reading.state stack (Digits text part begun)) at char (more ++ rest)
+          (ap (reading.turned stack text begun at char) turns))
+        (λ later. digits stack (text ++ char ∷ []) more next (reading.begun_of next begun at) later rest goes_on end
+          (ascii-more text char small low)))
+
+first-digit : (stack : List read-Frame) (at char : ℕ) (rest : List ℕ) → plain.is_number (char ∷ rest) ≡ true
+    → (part : read-Part)
+      × (reading.step (reading.state stack Start) at char ≡ reading.state stack (Digits (char ∷ []) part at))
+      × (plain.completes part rest ≡ true) × (ascii (char ∷ []) ≡ true)
+first-digit stack at char rest is =
+    (cond (eqb char 45) Sign (cond (eqb char 48) Zero Whole), grind, grind, grind)
+
+number-reads : (stack : List read-Frame) (text : List ℕ) (at : ℕ) (rest : List ℕ)
+    → plain.is_number text ≡ true → follows rest ≡ true
+    → Reaches (reading.state stack Start) at (text ++ rest) (reading.place stack (number_value text)) rest
+number-reads stack [] at rest is end = absurd (grind (is))
+number-reads stack (char ∷ more) at rest is end =
+    let (part , begins , goes_on , low) = first-digit stack at char more is in
+    then (byte (reading.state stack Start) at char (more ++ rest) begins)
+      (λ later. digits stack (char ∷ []) more part at later rest goes_on end low)
+
+-- Words
+
+nan-reads : (stack : List read-Frame) (at : ℕ) (rest : List ℕ)
+    → Reaches (reading.state stack Start) at (reading.spelling 3 ++ rest)
+        (reading.place stack (number_value (reading.spelling 3))) rest
+nan-reads stack at rest = reach (at + 1 + 1 + 1) refl
+
+infinity-reads : (stack : List read-Frame) (at : ℕ) (rest : List ℕ)
+    → Reaches (reading.state stack Start) at (reading.spelling 4 ++ rest)
+        (reading.place stack (number_value (reading.spelling 4))) rest
+infinity-reads stack at rest = reach (at + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1) refl
+
+minus-reads : (stack : List read-Frame) (at : ℕ) (rest : List ℕ)
+    → Reaches (reading.state stack Start) at (reading.spelling 5 ++ rest)
+        (reading.place stack (number_value (reading.spelling 5))) rest
+minus-reads stack at rest = reach (at + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1) refl
+
+null-reads : (stack : List read-Frame) (at : ℕ) (rest : List ℕ)
+    → Reaches (reading.state stack Start) at (reading.spelling 0 ++ rest) (reading.place stack Null) rest
+null-reads stack at rest = reach (at + 1 + 1 + 1 + 1) refl
+
+bool-reads : (stack : List read-Frame) (value : Bool) (at : ℕ) (rest : List ℕ)
+    → Reaches (reading.state stack Start) at (cond value (reading.spelling 1) (reading.spelling 2) ++ rest)
+        (reading.place stack (Boolean value)) rest
+bool-reads stack true at rest = reach (at + 1 + 1 + 1 + 1) refl
+bool-reads stack false at rest = reach (at + 1 + 1 + 1 + 1 + 1) refl
+
+-- Texts
+
+abbrev pub text_state : (stack : List read-Frame) (bytes : List ℕ) (begun : ℕ) (is_name : Bool) → read-State
+text_state stack bytes begun is_name = reading.state stack (Text (reading.chars bytes begun is_name 0))
+
+hex-back : (n : ℕ) → n < 16 → reading.hex_value (specs.hex n) ≡ Some n
+hex-back n small = grind
+
+sixteen : (n : ℕ) → n < 32 → (n / 16 < 16) × (n % 16 < 16) × ((0 % 4096 * 16 + n / 16) % 4096 * 16 + n % 16 ≡ n)
+sixteen n small = (grind, grind, grind)
+
+control-unit : (bytes : List ℕ) (begun : ℕ) (is_name : Bool) (char : ℕ) → char < 32
+    → reading.with_unit (reading.chars bytes begun is_name 0) char ≡ reading.chars (bytes ++ char ∷ []) begun is_name 0
+control-unit bytes begun is_name char small = grind
+
+control-escaped : (char : ℕ) → char < 32 → char ≢ 10 → char ≢ 13 → char ≢ 9 → char ≢ 8 → char ≢ 12
+    → specs.escaped char ≡ 92 ∷ 117 ∷ 48 ∷ 48 ∷ specs.hex (char / 16) ∷ specs.hex (char % 16) ∷ []
+control-escaped char small a b c d e = grind
+
+control-reads : (stack : List read-Frame) (bytes : List ℕ) (begun : ℕ) (is_name : Bool) (char at next : ℕ) (rest : List ℕ)
+    → char < 32
+    → Reaches (text_state stack bytes begun is_name) at
+        (92 ∷ 117 ∷ 48 ∷ 48 ∷ specs.hex (char / 16) ∷ specs.hex (char % 16) ∷ next ∷ rest)
+        (text_state stack (bytes ++ char ∷ []) begun is_name) (next ∷ rest)
+control-reads stack bytes begun is_name char at next rest small =
+    let (high , low , sum) = sixteen char small in
+    let now = reading.chars bytes begun is_name 0 in
+    then (four now)
+      (λ later. then
+        (byte (reading.state stack (Unicode now (at + 1) 2 0)) later (specs.hex (char / 16)) _
+          (ap (reading.with_digit stack now (at + 1) 2 0) (hex-back (char / 16) high)))
+        (λ later. then
+          (byte (reading.state stack (Unicode now (at + 1) 3 (0 % 4096 * 16 + char / 16))) later (specs.hex (char % 16)) _
+            (ap (reading.with_digit stack now (at + 1) 3 (0 % 4096 * 16 + char / 16)) (hex-back (char % 16) low)
+              ∙ ap (λ unit. reading.state stack (Unicode now (at + 1) 4 unit)) sum))
+          (λ last. reach last
+            (ap (λ it. reading.outcome (reading.text_byte stack it last next) (last + 1) rest)
+              (control-unit bytes begun is_name char small)))))
+  where
+    four : (now : read-Chars)
+        → Reaches (reading.state stack (Text now)) at
+            (92 ∷ 117 ∷ 48 ∷ 48 ∷ specs.hex (char / 16) ∷ specs.hex (char % 16) ∷ next ∷ rest)
+            (reading.state stack (Unicode now (at + 1) 2 0))
+            (specs.hex (char / 16) ∷ specs.hex (char % 16) ∷ next ∷ rest)
+    four now = reach (at + 1 + 1 + 1 + 1) refl
+
+-- One byte of a text, as the writer escapes it.
+one-reads : (stack : List read-Frame) (bytes : List ℕ) (begun : ℕ) (is_name : Bool) (char at next : ℕ) (rest : List ℕ)
+    → Reaches (text_state stack bytes begun is_name) at (specs.escaped char ++ next ∷ rest)
+        (text_state stack (bytes ++ char ∷ []) begun is_name) (next ∷ rest)
+one-reads stack bytes begun is_name char at next rest =
+    pick (eqb char 34) (eqb char 92) (eqb char 10) (eqb char 13) (eqb char 9) (eqb char 8) (eqb char 12) (ltb char 32)
+      refl refl refl refl refl refl refl refl
+  where
+    Goal : ℕ → Type 0
+    Goal char = Reaches (text_state stack bytes begun is_name) at (specs.escaped char ++ next ∷ rest)
+        (text_state stack (bytes ++ char ∷ []) begun is_name) (next ∷ rest)
+
+    when : (n : ℕ) → eqb char n ≡ true → Goal n → Goal char
+    when n is goal = subst Goal (is-that n is) goal
+      where
+        is-that : (n : ℕ) → eqb char n ≡ true → n ≡ char
+        is-that n is = grind (is)
+
+    pick : (a b c d e f g h : Bool) → eqb char 34 ≡ a → eqb char 92 ≡ b → eqb char 10 ≡ c → eqb char 13 ≡ d
+        → eqb char 9 ≡ e → eqb char 8 ≡ f → eqb char 12 ≡ g → ltb char 32 ≡ h → Goal char
+    pick true _ _ _ _ _ _ _ a b c d e f g h = when 34 a (reach (at + 1 + 1) refl)
+    pick false true _ _ _ _ _ _ a b c d e f g h = when 92 b (reach (at + 1 + 1) refl)
+    pick false false true _ _ _ _ _ a b c d e f g h = when 10 c (reach (at + 1 + 1) refl)
+    pick false false false true _ _ _ _ a b c d e f g h = when 13 d (reach (at + 1 + 1) refl)
+    pick false false false false true _ _ _ a b c d e f g h = when 9 e (reach (at + 1 + 1) refl)
+    pick false false false false false true _ _ a b c d e f g h = when 8 f (reach (at + 1 + 1) refl)
+    pick false false false false false false true _ a b c d e f g h = when 12 g (reach (at + 1 + 1) refl)
+    pick false false false false false false false true a b c d e f g h =
+        along (ap (λ it. it ++ next ∷ rest)
+            (control-escaped char (grind (h)) (grind (c)) (grind (d)) (grind (e)) (grind (f)) (grind (g))))
+          (control-reads stack bytes begun is_name char at next rest (grind (h)))
+    pick false false false false false false false false a b c d e f g h =
+        along (ap (λ it. it ++ next ∷ rest) (plain-escaped a b c d e f g h))
+          (byte (text_state stack bytes begun is_name) at char (next ∷ rest) (plain-byte a b h))
+      where
+        plain-escaped : eqb char 34 ≡ false → eqb char 92 ≡ false → eqb char 10 ≡ false → eqb char 13 ≡ false
+            → eqb char 9 ≡ false → eqb char 8 ≡ false → eqb char 12 ≡ false → ltb char 32 ≡ false
+            → specs.escaped char ≡ char ∷ []
+        plain-escaped a b c d e f g h = grind
+
+        plain-byte : eqb char 34 ≡ false → eqb char 92 ≡ false → ltb char 32 ≡ false
+            → reading.step (text_state stack bytes begun is_name) at char
+              ≡ text_state stack (bytes ++ char ∷ []) begun is_name
+        plain-byte a b h = grind
+
+chars-read : (stack : List read-Frame) (bytes more : List ℕ) (begun : ℕ) (is_name : Bool) (at : ℕ) (rest : List ℕ)
+    → Reaches (text_state stack bytes begun is_name) at (specs.escape more ++ 34 ∷ rest)
+        (text_state stack (bytes ++ more) begun is_name) (34 ∷ rest)
+chars-read stack bytes [] begun is_name at rest =
+    into (ap (λ it. text_state stack it begun is_name) (sym (append-nil bytes))) (reach at refl)
+chars-read stack bytes (char ∷ more) begun is_name at rest =
+    into (ap (λ it. text_state stack it begun is_name) (append_assoc bytes (char ∷ []) more))
+      (along (append_assoc (specs.escaped char) (specs.escape more) (34 ∷ rest))
+        (one-more (specs.escape more ++ 34 ∷ rest) (opens (specs.escape more))
+          (λ later. chars-read stack (bytes ++ char ∷ []) more begun is_name later rest)))
+  where
+    Opens : List ℕ → Type 0
+    Opens text = (next : ℕ) × (tail : List ℕ) × (text ≡ next ∷ tail)
+
+    opens : (text : List ℕ) → Opens (text ++ 34 ∷ rest)
+    opens [] = (34, rest, refl)
+    opens (next ∷ text) = (next, text ++ 34 ∷ rest, refl)
+
+    one-more : (after : List ℕ) → Opens after
+        → ((later : ℕ) → Reaches (text_state stack (bytes ++ char ∷ []) begun is_name) later after
+            (text_state stack ((bytes ++ char ∷ []) ++ more) begun is_name) (34 ∷ rest))
+        → Reaches (text_state stack bytes begun is_name) at (specs.escaped char ++ after)
+            (text_state stack ((bytes ++ char ∷ []) ++ more) begun is_name) (34 ∷ rest)
+    one-more after (next , tail , is) go_on =
+        then
+          (subst (λ it. Reaches (text_state stack bytes begun is_name) at (specs.escaped char ++ it)
+              (text_state stack (bytes ++ char ∷ []) begun is_name) it) (sym is)
+            (one-reads stack bytes begun is_name char at next tail))
+          go_on
+
+-- A text between its quotes, as a value.
+string-reads : (stack : List read-Frame) (text : List ℕ) (at : ℕ) (rest : List ℕ) → is_utf8 text ≡ true
+    → Reaches (reading.state stack Start) at (specs.quoted text ++ rest) (reading.place stack (String text)) rest
+string-reads stack text at rest utf8 =
+    along (ap (λ it. 34 ∷ it) (append_assoc (specs.escape text) (34 ∷ []) rest))
+      (then (byte (reading.state stack Start) at 34 (specs.escape text ++ 34 ∷ rest) refl)
+        (λ later. then (chars-read stack [] text at false later rest)
+          (λ last. byte (text_state stack text at false) last 34 rest
+            (ap (λ it. cond it (reading.place stack (String text)) (reading.fault stack Rattle.rattlehand_json.types.Encoding at))
+              utf8))))
+
+-- A text between its quotes, as a name in an object.
+name-reads : (stack : List read-Frame) (map : Map) (old text : List ℕ) (at : ℕ) (rest : List ℕ) → is_utf8 text ≡ true
+    → Reaches (reading.state (stack ++ Fields map old ∷ []) Name) at (specs.quoted text ++ rest)
+        (reading.state (stack ++ Fields map text ∷ []) Colon) rest
+name-reads stack map old text at rest utf8 =
+    let whole = stack ++ Fields map old ∷ [] in
+    along (ap (λ it. 34 ∷ it) (append_assoc (specs.escape text) (34 ∷ []) rest))
+      (then (byte (reading.state whole Name) at 34 (specs.escape text ++ 34 ∷ rest) refl)
+        (λ later. then (chars-read whole [] text at true later rest)
+          (λ last. byte (text_state whole text at true) last 34 rest
+            (ap (λ it. cond it (reading.name_in (reading.popped whole) text at)
+                  (reading.fault whole Rattle.rattlehand_json.types.Encoding at)) utf8
+              ∙ ap (λ it. reading.name_in it text at) (popped-last stack (Fields map old))))))
+
+-- What a value's text starts with
+
+-- `First` waits for a value or `]`, and is like `Start` for a byte that is no blank and no `]`.
+abbrev pub Begins : List ℕ → Type 0
+Begins text = (char : ℕ) × (rest : List ℕ) × (text ≡ char ∷ rest) × (reading.blank char ≡ false) × (eqb char 93 ≡ false)
+
+begins-number : (text : List ℕ) → plain.is_number text ≡ true → Begins text
+begins-number [] is = absurd (grind (is))
+begins-number (char ∷ rest) is = (char, rest, refl, grind, grind)
+
+begins-named : (text : List ℕ) → plain.is_named text ≡ true → Begins text
+begins-named [] is = absurd (grind (is))
+begins-named (char ∷ rest) is = (char, rest, refl, grind, grind)
+
+begins-any : (text : List ℕ) → (plain.is_number text || plain.is_named text) ≡ true → Begins text
+begins-any text is = pick (plain.is_number text) refl
+  where
+    pick : (number : Bool) → plain.is_number text ≡ number → Begins text
+    pick true number = begins-number text number
+    pick false number = begins-named text (ap (λ it. it || plain.is_named text) (sym number) ∙ is)
+
+begins : (layout : write-Layout) (depth room : ℕ) (value : Value) → plain.Plain room value → Begins (specs.text layout depth value)
+begins layout depth room Null is = (110, _, refl, refl, refl)
+begins layout depth room (Boolean true) is = (116, _, refl, refl, refl)
+begins layout depth room (Boolean false) is = (102, _, refl, refl, refl)
+begins layout depth room (Number number) is = begins-any number.text is
+begins layout depth room (String text) is = (34, _, refl, refl, refl)
+begins layout depth room (Array items) is = (91, _, refl, refl, refl)
+begins layout depth room (Object (make fields)) is = (123, _, refl, refl, refl)
+
+first-begins : (stack : List read-Frame) (at : ℕ) (text rest : List ℕ) {other : read-State} {after : List ℕ} → Begins text
+    → Reaches (reading.state stack Start) at (text ++ rest) other after
+    → Reaches (reading.state stack First) at (text ++ rest) other after
+first-begins stack at text rest (char , tail , is , seen , open_) (reach later same) =
+    reach later
+      (ap (λ it. reading.outcome (reading.state stack First) at (it ++ rest)) is
+        ∙ ap (λ it. reading.outcome it (at + 1) (tail ++ rest))
+            (ap (λ it. cond it (reading.state stack First)
+                (cond (eqb char 93) (reading.after stack at char) (reading.begin stack at char))) seen
+              ∙ ap (λ it. cond it (reading.after stack at char) (reading.begin stack at char)) open_
+              ∙ ap (λ it. cond it (reading.state stack Start) (reading.begin stack at char)) (sym seen))
+        ∙ ap (λ it. reading.outcome (reading.state stack Start) at (it ++ rest)) (sym is)
+        ∙ same)
+
+number-any : (stack : List read-Frame) (text : List ℕ) (at : ℕ) (rest : List ℕ)
+    → (plain.is_number text || plain.is_named text) ≡ true → follows rest ≡ true
+    → Reaches (reading.state stack Start) at (text ++ rest) (reading.place stack (number_value text)) rest
+number-any stack text at rest is end =
+    pick (plain.is_number text) (reading.same text (reading.spelling 3)) (reading.same text (reading.spelling 4)) refl refl refl
+  where
+    Goal : List ℕ → Type 0
+    Goal text = Reaches (reading.state stack Start) at (text ++ rest) (reading.place stack (number_value text)) rest
+
+    pick : (a b c : Bool) → plain.is_number text ≡ a → reading.same text (reading.spelling 3) ≡ b
+        → reading.same text (reading.spelling 4) ≡ c → Goal text
+    pick true _ _ a b c = number-reads stack text at rest a end
+    pick false true _ a b c = subst Goal (sym (same-is text (reading.spelling 3) b)) (nan-reads stack at rest)
+    pick false false true a b c = subst Goal (sym (same-is text (reading.spelling 4) c)) (infinity-reads stack at rest)
+    pick false false false a b c =
+        subst Goal (sym (same-is text (reading.spelling 5) (last a b c))) (minus-reads stack at rest)
+      where
+        last : plain.is_number text ≡ false → reading.same text (reading.spelling 3) ≡ false
+            → reading.same text (reading.spelling 4) ≡ false → reading.same text (reading.spelling 5) ≡ true
+        last a b c = grind (is, a, b, c)
+
+-- Names that an object doesn't have yet
+
+same-sym : (a b : List ℕ) → reading.same a b ≡ reading.same b a
+same-sym [] [] = refl
+same-sym [] (_ ∷ _) = refl
+same-sym (_ ∷ _) [] = refl
+same-sym (x ∷ a) (y ∷ b) = grind (same-sym a b)
+
+abbrev pub missing : (fields : List (List ℕ × Value)) (name : List ℕ) → Bool
+missing [] name = true
+missing (field ∷ rest) name = cond (reading.same field.0 name) false (missing rest name)
+
+abbrev pub apart : (fields : List (List ℕ × Value)) (more : Map-pair-list) → Bool
+apart fields Map-pair-list-nil = true
+apart fields (Map-pair-list-cons (Map-pair-make name _) rest) = missing fields name && apart fields rest
+
+with_field-new : (fields : List (List ℕ × Value)) (name : List ℕ) (value : Value) → missing fields name ≡ true
+    → reading.with_field fields name value ≡ fields ++ (name, value) ∷ []
+with_field-new [] name value is = refl
+with_field-new (field ∷ rest) name value is =
+    pick (reading.same field.0 name) refl (λ so. with_field-new rest name value so)
+  where
+    pick : (test : Bool) → reading.same field.0 name ≡ test
+        → (missing rest name ≡ true → reading.with_field rest name value ≡ rest ++ (name, value) ∷ [])
+        → reading.with_field (field ∷ rest) name value ≡ (field ∷ rest) ++ (name, value) ∷ []
+    pick true found _ = absurd (grind (is, found))
+    pick false found more =
+        ap (λ it. cond it ((field.0, value) ∷ rest) (field ∷ reading.with_field rest name value)) found
+        ∙ ap (λ it. field ∷ it) (more (ap (λ it. cond it false (missing rest name)) (sym found) ∙ is))
+
+missing-more : (fields : List (List ℕ × Value)) (name other : List ℕ) (value : Value) → missing fields other ≡ true
+    → reading.same name other ≡ false → missing (fields ++ (name, value) ∷ []) other ≡ true
+missing-more [] name other value is differs = ap (λ it. cond it false true) differs
+missing-more (field ∷ rest) name other value is differs =
+    pick (reading.same field.0 other) refl (λ so. missing-more rest name other value so differs)
+  where
+    pick : (test : Bool) → reading.same field.0 other ≡ test
+        → (missing rest other ≡ true → missing (rest ++ (name, value) ∷ []) other ≡ true)
+        → missing ((field ∷ rest) ++ (name, value) ∷ []) other ≡ true
+    pick true found _ = absurd (grind (is, found))
+    pick false found more =
+        ap (λ it. cond it false (missing (rest ++ (name, value) ∷ []) other)) found
+        ∙ more (ap (λ it. cond it false (missing rest other)) (sym found) ∙ is)
+
+or-left : (a b : Bool) → (a || b) ≡ false → a ≡ false
+or-left true b is = is
+or-left false b is = refl
+
+or-right : (a b : Bool) → (a || b) ≡ false → b ≡ false
+or-right true b is = absurd (grind (is))
+or-right false b is = is
+
+both : (a b : Bool) → a ≡ true → b ≡ true → (a && b) ≡ true
+both a b left right = ap (λ it. it && b) left ∙ right
+
+apart-more : (fields : List (List ℕ × Value)) (name : List ℕ) (value : Value) (more : Map-pair-list)
+    → apart fields more ≡ true → plain.has_name more name ≡ false → apart (fields ++ (name, value) ∷ []) more ≡ true
+apart-more fields name value Map-pair-list-nil is new = refl
+apart-more fields name value (Map-pair-list-cons (Map-pair-make one _) rest) is new =
+    both _ _
+      (missing-more fields name one value (and-left (missing fields one) (apart fields rest) is)
+        (same-sym name one ∙ or-left (reading.same one name) (plain.has_name rest name) new))
+      (apart-more fields name value rest (and-right (missing fields one) (apart fields rest) is)
+        (or-right (reading.same one name) (plain.has_name rest name) new))
+
+apart-none : (more : Map-pair-list) → apart [] more ≡ true
+apart-none Map-pair-list-nil = refl
+apart-none (Map-pair-list-cons (Map-pair-make _ _) rest) = apart-none rest
+
+insert-new : (fields : List (List ℕ × Value)) (name : List ℕ) (value : Value) → missing fields name ≡ true
+    → reading.insert (make (Map-pair-list-back fields)) name value
+      ≡ make (Map-pair-list-back (fields ++ (name, value) ∷ []))
+insert-new fields name value is =
+    ap (λ it. make (Map-pair-list-back (reading.with_field it name value))) (Map-pair-list-view-back fields)
+    ∙ ap (λ it. make (Map-pair-list-back it)) (with_field-new fields name value is)
+
+items-again : (items : Value-list) → Value-list-back (Value-list-view items) ≡ items
+items-again Value-list-nil = refl
+items-again (Value-list-cons item rest) = ap (Value-list-cons item) (items-again rest)
+
+fields-again : (fields : Map-pair-list) → Map-pair-list-back (Map-pair-list-view fields) ≡ fields
+fields-again Map-pair-list-nil = refl
+fields-again (Map-pair-list-cons (Map-pair-make name value) rest) =
+    ap (Map-pair-list-cons (Map-pair-make name value)) (fields-again rest)
+
+-- Lists and objects
+
+item-shape : (a b c d rest : List ℕ) (last : ℕ)
+    → ((a ++ (b ++ c)) ++ (d ++ last ∷ [])) ++ rest ≡ a ++ (b ++ (c ++ (d ++ last ∷ rest)))
+item-shape a b c d rest last = simp append_assoc
+
+field-shape : (a b c d e f rest : List ℕ) (last : ℕ)
+    → ((a ++ (b ++ (c ++ (d ++ e)))) ++ (f ++ last ∷ [])) ++ rest ≡ a ++ (b ++ (c ++ (d ++ (e ++ (f ++ last ∷ rest)))))
+field-shape a b c d e f rest last = simp append_assoc
+
+more-shape : (a b c d e rest : List ℕ)
+    → (a ++ (b ++ (c ++ (d ++ e)))) ++ rest ≡ a ++ (b ++ (c ++ (d ++ (e ++ rest))))
+more-shape a b c d e rest = simp append_assoc
+
+deeper : (stack : List read-Frame) (top : read-Frame) (room : ℕ) → length stack + suc room ≤ 1000
+    → length (stack ++ top ∷ []) + room ≤ 1000
+deeper stack top room fits = grind (length-append stack (top ∷ []), fits)
+
+opened : (stack : List read-Frame) (room at char : ℕ) → length stack + suc room ≤ 1000
+    → reading.begin_holder stack at char
+      ≡ cond (eqb char 91) (reading.state (stack ++ Items [] ∷ []) First)
+          (reading.state (stack ++ Fields (make (Map-pair-list-back [])) [] ∷ []) FirstName)
+opened stack room at char fits =
+    ap (λ it. cond it (reading.fault stack Rattle.rattlehand_json.types.TooDeep at)
+        (cond (eqb char 91) (reading.state (stack ++ Items [] ∷ []) First)
+          (reading.state (stack ++ Fields (make (Map-pair-list-back [])) [] ∷ []) FirstName))) shallow
+  where
+    shallow : leb 1000 (length stack) ≡ false
+    shallow = grind (fits)
+
+items-follow : (layout : write-Layout) (depth : ℕ) (items : Value-list) (rest : List ℕ)
+    → follows (specs.items_text layout (suc depth) false items ++ (specs.end layout false depth ++ 93 ∷ rest)) ≡ true
+items-follow Spaced depth Value-list-nil rest = refl
+items-follow Compact depth Value-list-nil rest = refl
+items-follow Lines depth Value-list-nil rest = refl
+items-follow Spaced depth (Value-list-cons _ _) rest = refl
+items-follow Compact depth (Value-list-cons _ _) rest = refl
+items-follow Lines depth (Value-list-cons _ _) rest = refl
+
+fields-follow : (layout : write-Layout) (depth : ℕ) (fields : Map-pair-list) (rest : List ℕ)
+    → follows (specs.fields_text layout (suc depth) false fields ++ (specs.end layout false depth ++ 125 ∷ rest)) ≡ true
+fields-follow Spaced depth Map-pair-list-nil rest = refl
+fields-follow Compact depth Map-pair-list-nil rest = refl
+fields-follow Lines depth Map-pair-list-nil rest = refl
+fields-follow Spaced depth (Map-pair-list-cons (Map-pair-make _ _) _) rest = refl
+fields-follow Compact depth (Map-pair-list-cons (Map-pair-make _ _) _) rest = refl
+fields-follow Lines depth (Map-pair-list-cons (Map-pair-make _ _) _) rest = refl
+
+-- `]` and `}` after the last item, and `,` before another.
+closes-list : (stack : List read-Frame) (items : List Value) (at : ℕ)
+    → reading.after (stack ++ Items items ∷ []) at 93 ≡ reading.place stack (Array (Value-list-back items))
+closes-list stack items at = ap (λ it. reading.after_in it at 93) (popped-last stack (Items items))
+
+closes-object : (stack : List read-Frame) (map : Map) (name : List ℕ) (at : ℕ)
+    → reading.after (stack ++ Fields map name ∷ []) at 125 ≡ reading.place stack (Object map)
+closes-object stack map name at = ap (λ it. reading.after_in it at 125) (popped-last stack (Fields map name))
+
+comma-list : (stack : List read-Frame) (items : List Value) (at : ℕ)
+    → reading.after (stack ++ Items items ∷ []) at 44 ≡ reading.state (stack ++ Items items ∷ []) Start
+comma-list stack items at = ap (λ it. reading.after_in it at 44) (popped-last stack (Items items))
+
+comma-object : (stack : List read-Frame) (map : Map) (name : List ℕ) (at : ℕ)
+    → reading.after (stack ++ Fields map name ∷ []) at 44 ≡ reading.state (stack ++ Fields map name ∷ []) Name
+comma-object stack map name at = ap (λ it. reading.after_in it at 44) (popped-last stack (Fields map name))
+
+abbrev pub Reads : (layout : write-Layout) (depth : ℕ) (value : Value) (stack : List read-Frame) (rest : List ℕ) → Type 0
+Reads layout depth value stack rest =
+    (at : ℕ) → Reaches (reading.state stack Start) at (specs.text layout depth value ++ rest) (reading.place stack value) rest
+
+first_name-is : {stack : List read-Frame} {at : ℕ} {name rest after : List ℕ} {other : read-State}
+    → Reaches (reading.state stack Name) at (specs.quoted name ++ rest) other after
+    → Reaches (reading.state stack FirstName) at (specs.quoted name ++ rest) other after
+first_name-is (reach later is) = reach later is
+
+-- A name, a colon and a value.
+field-reads : (layout : write-Layout) (depth : ℕ) (stack : List read-Frame) (done : List (List ℕ × Value))
+    (name : List ℕ) (value : Value) (at : ℕ) (rest : List ℕ) → is_utf8 name ≡ true → missing done name ≡ true
+    → ((old : List ℕ) → Reads layout depth value (stack ++ Fields (make (Map-pair-list-back done)) old ∷ []) rest)
+    → Reaches (reading.state (stack ++ Fields (make (Map-pair-list-back done)) [] ∷ []) Name) at
+        (specs.quoted name ++ (specs.colon layout ++ (specs.text layout depth value ++ rest)))
+        (reading.state (stack ++ Fields (make (Map-pair-list-back (done ++ (name, value) ∷ []))) [] ∷ []) After) rest
+field-reads layout depth stack done name value at rest utf8 new reads =
+    let map = make (Map-pair-list-back done) in
+    let whole = stack ++ Fields map name ∷ [] in
+    let after = specs.text layout depth value ++ rest in
+    then (name-reads stack map [] name at (specs.colon layout ++ after) utf8)
+      (λ later. along (ap (λ it. it ++ after) (colon-is layout))
+        (then (byte (reading.state whole Colon) later 58 (colon_pad layout ++ after) refl)
+          (λ later. then
+            (skip (reading.state whole Start) (skip-start whole) later (colon_pad layout) after (colon-blank layout))
+            (λ later. into
+              (place-fields stack map name value
+                ∙ ap (λ it. reading.state (stack ++ Fields it [] ∷ []) After) (insert-new done name value new))
+              (reads name later)))))
+
+mutual
+  value-reads : (layout : write-Layout) (depth room : ℕ) (value : Value) (stack : List read-Frame) (rest : List ℕ)
+      → plain.Plain room value → length stack + room ≤ 1000 → follows rest ≡ true → Reads layout depth value stack rest
+  value-reads layout depth room Null stack rest is fits end at = null-reads stack at rest
+  value-reads layout depth room (Boolean value) stack rest is fits end at = bool-reads stack value at rest
+  value-reads layout depth room (Number number) stack rest is fits end at = number-any stack number.text at rest is end
+  value-reads layout depth room (String text) stack rest is fits end at = string-reads stack text at rest is
+  value-reads layout depth zero (Array items) stack rest is fits end at = absurd is
+  value-reads layout depth (suc room) (Array items) stack rest is fits end at =
+      then (byte (reading.state stack Start) at 91 _ (opened stack room at 91 fits))
+        (items-first layout depth room items stack rest is fits)
+  value-reads layout depth zero (Object map) stack rest is fits end at = absurd is
+  value-reads layout depth (suc room) (Object (make fields)) stack rest is fits end at =
+      then (byte (reading.state stack Start) at 123 _ (opened stack room at 123 fits))
+        (fields-first layout depth room fields stack rest is fits)
+
+  items-first : (layout : write-Layout) (depth room : ℕ) (items : Value-list) (stack : List read-Frame) (rest : List ℕ)
+      → plain.PlainItems room items → length stack + suc room ≤ 1000 → (at : ℕ)
+      → Reaches (reading.state (stack ++ Items [] ∷ []) First) at
+          ((specs.items_text layout (suc depth) true items ++ (specs.end layout (specs.no_items items) depth ++ 93 ∷ []))
+            ++ rest)
+          (reading.place stack (Array items)) rest
+  items-first layout depth room Value-list-nil stack rest is fits at =
+      along (ap (λ it. (it ++ 93 ∷ []) ++ rest) (empty-end layout depth))
+        (byte (reading.state (stack ++ Items [] ∷ []) First) at 93 rest (closes-list stack [] at))
+  items-first layout depth room (Value-list-cons item more) stack rest is fits at =
+      let whole = stack ++ Items [] ∷ [] in
+      let after = specs.items_text layout (suc depth) false more ++ (specs.end layout false depth ++ 93 ∷ rest) in
+      along (item-shape (specs.before layout true (suc depth)) (specs.text layout (suc depth) item)
+          (specs.items_text layout (suc depth) false more) (specs.end layout false depth) rest 93)
+        (then
+          (skip (reading.state whole First) (skip-first whole) at (specs.before layout true (suc depth))
+            (specs.text layout (suc depth) item ++ after) (first-blank layout (suc depth)))
+          (λ later. then
+            (into (place-items stack [] item)
+              (first-begins whole later (specs.text layout (suc depth) item) after (begins layout (suc depth) room item is.0)
+                (value-reads layout (suc depth) room item whole after is.0 (deeper stack (Items []) room fits)
+                  (items-follow layout depth more rest) later)))
+            (λ later. into (ap (λ it. reading.place stack (Array (Value-list-cons item it))) (items-again more))
+              (items-more layout depth room more stack (item ∷ []) rest is.1 fits later))))
+
+  items-more : (layout : write-Layout) (depth room : ℕ) (items : Value-list) (stack : List read-Frame) (done : List Value)
+      (rest : List ℕ) → plain.PlainItems room items → length stack + suc room ≤ 1000 → (at : ℕ)
+      → Reaches (reading.state (stack ++ Items done ∷ []) After) at
+          (specs.items_text layout (suc depth) false items ++ (specs.end layout false depth ++ 93 ∷ rest))
+          (reading.place stack (Array (Value-list-back (done ++ Value-list-view items)))) rest
+  items-more layout depth room Value-list-nil stack done rest is fits at =
+      let whole = stack ++ Items done ∷ [] in
+      then
+        (skip (reading.state whole After) (skip-after whole) at (specs.end layout false depth) (93 ∷ rest)
+          (end-blank layout depth))
+        (λ later. byte (reading.state whole After) later 93 rest
+          (closes-list stack done later
+            ∙ ap (λ it. reading.place stack (Array (Value-list-back it))) (sym (append-nil done))))
+  items-more layout depth room (Value-list-cons item more) stack done rest is fits at =
+      let whole = stack ++ Items done ∷ [] in
+      let d = suc depth in
+      let last = specs.end layout false depth ++ 93 ∷ rest in
+      let after = specs.items_text layout d false more ++ last in
+      along
+        (append_assoc (specs.before layout false d) (specs.text layout d item ++ specs.items_text layout d false more) last
+          ∙ ap (λ it. specs.before layout false d ++ it)
+              (append_assoc (specs.text layout d item) (specs.items_text layout d false more) last)
+          ∙ ap (λ it. it ++ (specs.text layout d item ++ after)) (before-is layout d))
+        (then (byte (reading.state whole After) at 44 (pad layout d ++ (specs.text layout d item ++ after))
+            (comma-list stack done at))
+          (λ later. then
+            (skip (reading.state whole Start) (skip-start whole) later (pad layout d) (specs.text layout d item ++ after)
+              (pad-blank layout d))
+            (λ later. then
+              (into (place-items stack done item)
+                (value-reads layout d room item whole after is.0 (deeper stack (Items done) room fits)
+                  (items-follow layout depth more rest) later))
+              (λ later. into
+                (ap (λ it. reading.place stack (Array (Value-list-back it)))
+                  (append_assoc done (item ∷ []) (Value-list-view more)))
+                (items-more layout depth room more stack (done ++ item ∷ []) rest is.1 fits later)))))
+
+  fields-first : (layout : write-Layout) (depth room : ℕ) (fields : Map-pair-list) (stack : List read-Frame)
+      (rest : List ℕ) → plain.PlainFields room fields → length stack + suc room ≤ 1000 → (at : ℕ)
+      → Reaches (reading.state (stack ++ Fields (make (Map-pair-list-back [])) [] ∷ []) FirstName) at
+          ((specs.fields_text layout (suc depth) true fields
+              ++ (specs.end layout (specs.no_fields fields) depth ++ 125 ∷ []))
+            ++ rest)
+          (reading.place stack (Object (make fields))) rest
+  fields-first layout depth room Map-pair-list-nil stack rest is fits at =
+      along (ap (λ it. (it ++ 125 ∷ []) ++ rest) (empty-end layout depth))
+        (byte (reading.state (stack ++ Fields (make (Map-pair-list-back [])) [] ∷ []) FirstName) at 125 rest
+          (closes-object stack (make (Map-pair-list-back [])) [] at))
+  fields-first layout depth room (Map-pair-list-cons (Map-pair-make name value) more) stack rest is fits at =
+      let whole = stack ++ Fields (make (Map-pair-list-back [])) [] ∷ [] in
+      let d = suc depth in
+      let after = specs.fields_text layout d false more ++ (specs.end layout false depth ++ 125 ∷ rest) in
+      along (field-shape (specs.before layout true d) (specs.quoted name) (specs.colon layout) (specs.text layout d value)
+          (specs.fields_text layout d false more) (specs.end layout false depth) rest 125)
+        (then
+          (skip (reading.state whole FirstName) (skip-first_name whole) at (specs.before layout true d)
+            (specs.quoted name ++ (specs.colon layout ++ (specs.text layout d value ++ after))) (first-blank layout d))
+          (λ later. then
+            (first_name-is {name = name}
+              (field-reads layout d stack [] name value later after is.0 refl
+                (λ old. value-reads layout d room value (stack ++ Fields (make (Map-pair-list-back [])) old ∷ []) after
+                  is.2 (deeper stack (Fields (make (Map-pair-list-back [])) old) room fits)
+                  (fields-follow layout depth more rest))))
+            (λ later. into
+              (ap (λ it. reading.place stack (Object (make (Map-pair-list-cons (Map-pair-make name value) it))))
+                (fields-again more))
+              (fields-more layout depth room more stack ((name, value) ∷ []) rest is.3
+                (apart-more [] name value more (apart-none more) is.1) fits later))))
+
+  fields-more : (layout : write-Layout) (depth room : ℕ) (fields : Map-pair-list) (stack : List read-Frame)
+      (done : List (List ℕ × Value)) (rest : List ℕ) → plain.PlainFields room fields → apart done fields ≡ true
+      → length stack + suc room ≤ 1000 → (at : ℕ)
+      → Reaches (reading.state (stack ++ Fields (make (Map-pair-list-back done)) [] ∷ []) After) at
+          (specs.fields_text layout (suc depth) false fields ++ (specs.end layout false depth ++ 125 ∷ rest))
+          (reading.place stack (Object (make (Map-pair-list-back (done ++ Map-pair-list-view fields))))) rest
+  fields-more layout depth room Map-pair-list-nil stack done rest is new fits at =
+      let map = make (Map-pair-list-back done) in
+      let whole = stack ++ Fields map [] ∷ [] in
+      then
+        (skip (reading.state whole After) (skip-after whole) at (specs.end layout false depth) (125 ∷ rest)
+          (end-blank layout depth))
+        (λ later. byte (reading.state whole After) later 125 rest
+          (closes-object stack map [] later
+            ∙ ap (λ it. reading.place stack (Object (make (Map-pair-list-back it)))) (sym (append-nil done))))
+  fields-more layout depth room (Map-pair-list-cons (Map-pair-make name value) more) stack done rest is new fits at =
+      let map = make (Map-pair-list-back done) in
+      let whole = stack ++ Fields map [] ∷ [] in
+      let d = suc depth in
+      let last = specs.end layout false depth ++ 125 ∷ rest in
+      let after = specs.fields_text layout d false more ++ last in
+      let body = specs.quoted name ++ (specs.colon layout ++ (specs.text layout d value ++ after)) in
+      along
+        (more-shape (specs.before layout false d) (specs.quoted name) (specs.colon layout) (specs.text layout d value)
+            (specs.fields_text layout d false more) last
+          ∙ ap (λ it. it ++ body) (before-is layout d))
+        (then (byte (reading.state whole After) at 44 (pad layout d ++ body) (comma-object stack map [] at))
+          (λ later. then
+            (skip (reading.state whole Name) (skip-name whole) later (pad layout d) body (pad-blank layout d))
+            (λ later. then
+              (field-reads layout d stack done name value later after is.0 (and-left (missing done name) (apart done more) new)
+                (λ old. value-reads layout d room value (stack ++ Fields map old ∷ []) after
+                  is.2 (deeper stack (Fields map old) room fits) (fields-follow layout depth more rest)))
+              (λ later. into
+                (ap (λ it. reading.place stack (Object (make (Map-pair-list-back it))))
+                  (append_assoc done ((name, value) ∷ []) (Map-pair-list-view more)))
+                (fields-more layout depth room more stack (done ++ (name, value) ∷ []) rest is.3
+                  (apart-more done name value more (and-right (missing done name) (apart done more) new) is.1) fits
+                  later)))))
+
+-- What `json/src/read.rt` promises.
+pub reads-back : (layout : write-Layout) (value : Value) → plain.Plain 1000 value
+    → reading.outcome reading.start 0 (specs.text layout 0 value) ≡ Ok value
+reads-back layout value is = done (value-reads layout 0 1000 value [] [] is omega refl 0)
+  where
+    done : Reaches reading.start 0 (specs.text layout 0 value ++ []) (reading.place [] value) []
+        → reading.outcome reading.start 0 (specs.text layout 0 value) ≡ Ok value
+    done (reach later same) =
+        ap (reading.outcome reading.start 0) (sym (append-nil (specs.text layout 0 value))) ∙ same

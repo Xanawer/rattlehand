@@ -1,0 +1,66 @@
+-- Which values have a text that reads back as the same value.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.rattlehand_json.specs.Reading use digit, mark, same, spelling
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, ⊤, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌
+from Rattle.rattlehand_json.types use
+    Array, Bool as Boolean, Exponent, Fraction, Map, Map-pair-list, Map-pair-list-cons, Map-pair-list-nil, Map-pair-make, Mark,
+    MarkSign, Null, Number, Object, Point, Sign, String, Value, Value-list, Value-list-cons, Value-list-nil, Whole, Zero, make,
+    read-Part
+
+-- Whether a text completes a number that has come this far, by JSON's grammar.
+abbrev pub completes : (part : read-Part) (rest : List ℕ) → Bool
+completes Sign [] = false
+completes Sign (byte ∷ rest) = digit byte && completes (cond (eqb byte 48) Zero Whole) rest
+completes Zero [] = true
+completes Zero (byte ∷ rest) = cond (eqb byte 46) (completes Point rest) (mark byte && completes Mark rest)
+completes Whole [] = true
+completes Whole (byte ∷ rest) =
+    cond (digit byte) (completes Whole rest) (cond (eqb byte 46) (completes Point rest) (mark byte && completes Mark rest))
+completes Point [] = false
+completes Point (byte ∷ rest) = digit byte && completes Fraction rest
+completes Fraction [] = true
+completes Fraction (byte ∷ rest) = cond (digit byte) (completes Fraction rest) (mark byte && completes Mark rest)
+completes Mark [] = false
+completes Mark (byte ∷ rest) =
+    cond (digit byte) (completes Exponent rest) ((eqb byte 43 || eqb byte 45) && completes MarkSign rest)
+completes MarkSign [] = false
+completes MarkSign (byte ∷ rest) = digit byte && completes Exponent rest
+completes Exponent [] = true
+completes Exponent (byte ∷ rest) = digit byte && completes Exponent rest
+
+abbrev pub is_number : List ℕ → Bool
+is_number [] = false
+is_number (byte ∷ rest) =
+    cond (eqb byte 45) (completes Sign rest) (digit byte && completes (cond (eqb byte 48) Zero Whole) rest)
+
+-- What Python writes for a float that is no number: `NaN`, `Infinity` or `-Infinity`.
+abbrev pub is_named : List ℕ → Bool
+is_named text = same text (spelling 3) || (same text (spelling 4) || same text (spelling 5))
+
+abbrev pub has_name : (fields : Map-pair-list) (name : List ℕ) → Bool
+has_name Map-pair-list-nil _ = false
+has_name (Map-pair-list-cons (Map-pair-make one _) rest) name = same one name || has_name rest name
+
+-- Each number is one of JSON or one of those names, each text is UTF-8, no name is twice in an object, and at most
+-- `room` lists and objects are inside of each other. The last is all that a `Value` of the program may lack.
+abbrev mutual
+  pub Plain : (room : ℕ) → Value → Type 0
+  Plain _ Null = ⊤
+  Plain _ (Boolean _) = ⊤
+  Plain _ (Number number) = (is_number number.text || is_named number.text) ≡ true
+  Plain _ (String chars) = is_utf8 chars ≡ true
+  Plain zero (Array _) = ⊥
+  Plain (suc room) (Array items) = PlainItems room items
+  Plain zero (Object _) = ⊥
+  Plain (suc room) (Object (make fields)) = PlainFields room fields
+
+  pub PlainItems : (room : ℕ) → Value-list → Type 0
+  PlainItems _ Value-list-nil = ⊤
+  PlainItems room (Value-list-cons item rest) = Plain room item × PlainItems room rest
+
+  pub PlainFields : (room : ℕ) → Map-pair-list → Type 0
+  PlainFields _ Map-pair-list-nil = ⊤
+  PlainFields room (Map-pair-list-cons (Map-pair-make name value) rest) =
+      (is_utf8 name ≡ true) × (has_name rest name ≡ false) × Plain room value × PlainFields room rest

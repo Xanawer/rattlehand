@@ -2,7 +2,7 @@
 
 from RattleGenerated.Prelude use List, [], ℕ, ◌++◌, ◌∷◌
 from Rattle.rattlehand_core_sse.types use Event
-use Rattle.rattlehand_json.specs as json
+pub use Rattle.rattlehand_json.specs as json
 use Rattle.rattlehand_core_sse.specs as sse
 
 abbrev pub lines : List Event → List ℕ

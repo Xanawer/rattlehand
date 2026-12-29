@@ -653,8 +653,15 @@ pub fn finish(state: State, at: usize) -> Result<Value, Fault>
 }
 
 /// Reads a text that is one JSON value with nothing but space around it. A number keeps its text.
+///
+/// `back` is what matters to a caller: the text that `write` makes of a value reads back as that value, in every layout.
+/// `specs.Plain` says of which values that holds.
 pub fn read(text: &[u8]) -> Result<Value, Fault>
-    ensures { result ≡ specs.reading.outcome specs.reading.start 0 text.now }
+    ensures value { result ≡ specs.reading.outcome specs.reading.start 0 text.now }
+    ensures back {
+        (value : types.Value) (layout : types.write-Layout) → specs.Plain 1000 value
+            → text.now ≡ specs.text layout 0 value → result ≡ Ok value
+    }
 {
     let mut state = start();
     let mut at = 0;

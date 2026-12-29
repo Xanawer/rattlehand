@@ -1,15 +1,20 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Steps
+pub mod Back
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.rattlehand_json.crate.invariants.Rows use array-text, object-text
 from std.List use append-nil, append_assoc
 
-from Rattle.rattlehand_json.crate.needs use read-insert-returns-goal
+from Rattle.rattlehand_json.crate.needs use read-insert-returns-goal, read-read-returns-clause-back-goal
+from Rattle.rattlehand_json.crate.proofs.Back use reads-back
 from Rattle.rattlehand_json.crate.proofs.Steps use
     fields-made, is-utf8, not-utf8, popped-last, same-lengths, with_field-found, with_field-more
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+use Rattle.rattlehand_json.specs.Reading as reading
+from RattleGenerated.Prelude use ◌≡◌
+from std.Path use ap, ◌∙◌
 from native.List use drop_of_length-le, take_of_length-le
 
 pub ruleset default_tactic =
@@ -18,4 +23,16 @@ pub ruleset default_tactic =
 
 pub read-insert-returns {𝓁} : read-insert-returns-goal {𝓁}
 read-insert-returns known =
-    grind (take_of_length-le known.fields_of-map.fields {i = known.loop-i.i}, drop_of_length-le known.fields_of-map.fields {i = known.loop-i.i}, known.loop-i.invariant)
+    grind
+      (take_of_length-le known.fields_of-map.fields {i = known.loop-i.i},
+        drop_of_length-le known.fields_of-map.fields {i = known.loop-i.i},
+        known.loop-i.invariant)
+
+pub read-read-returns-clause-back {𝓁} : read-read-returns-clause-back-goal {𝓁}
+read-read-returns-clause-back known value layout is text =
+    let done : known.finish.result ≡ reading.outcome reading.start 0 known.args.text.now =
+      grind
+        (drop_of_length-le known.args.text.now {i = known.loop-at.at}, known.loop-at.invariant, known.finish.ensures.value,
+          known.loop-at-test.is, known.len.ensures.value)
+    in
+    done ∙ ap (reading.outcome reading.start 0) text ∙ reads-back layout value is

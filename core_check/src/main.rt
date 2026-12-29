@@ -7,6 +7,7 @@ use rattlehand_core_calls::{repaired, Shape};
 use rattlehand_core_environment::{chosen, default_excludes, Name};
 use rattlehand_core_sse::{read, Event};
 use rattlehand_core_truncate::shortened;
+use rattlehand_json::read::Fault;
 use rattlehand_json::write::{put_quoted, write};
 use rattlehand_json::{Layout, Value};
 
@@ -31,10 +32,24 @@ fn events() -> bool {
     transcript(chunks.as_slice()).as_slice() == &[34, 92, 34, 34, 10]
 }
 
-fn values() -> bool {
+/// Writes a value and reads it back. The proofs of the writer and of the reader meet here.
+fn there_and_back(value: &Value, layout: Layout) -> Result<Value, Fault>
+    ensures { specs.json.Plain 1000 value.now → result ≡ Ok value.now }
+{
     let mut out = Vec::new();
-    write(&Value::Array(vec![Value::Null]), Layout::Compact, 0, &mut out);
-    out.as_slice() == b"[null]"
+    write(value, layout, 0, &mut out);
+    rattlehand_json::read::read(out.as_slice())
+}
+
+fn values() -> bool {
+    let value = Value::Array(vec![Value::Null]);
+    let mut out = Vec::new();
+    write(&value, Layout::Compact, 0, &mut out);
+    let same = match there_and_back(&value, Layout::Lines) {
+        Ok(Value::Array(items)) => items.len() == 1,
+        _ => false,
+    };
+    same && out.as_slice() == b"[null]"
 }
 
 fn texts() -> bool {
