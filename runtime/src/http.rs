@@ -7,6 +7,7 @@
 
 use crate::session::{pipe, start, Session, Watch, SIGKILL};
 use crate::util;
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
@@ -194,8 +195,11 @@ impl Curl {
         for (name, value) in headers {
             config += &option("header", &format!("{name}: {value}"))?;
         }
-        // Without this, `curl` waits for a "100 Continue" before it sends a long body.
-        config += "header = \"Expect:\"\n";
+        // The headers of Python's `urllib`, and no "Expect", with which `curl` waits for a "100 Continue" before it
+        // sends a long body.
+        for header in ["Accept-Encoding: identity", "Connection: close", "Accept:", "Expect:"] {
+            config += &option("header", header)?;
+        }
         if is_loopback(url) {
             config += "noproxy = \"*\"\n";
         }
@@ -203,7 +207,7 @@ impl Curl {
         let words = "curl -q -K /dev/fd/3 -sS -N -g -i --suppress-connect-headers --http1.1 --proto =http,https \
                      --data-binary @-";
         let words: Vec<String> = words.split_whitespace().map(str::to_string).collect();
-        let environment: Vec<(String, String)> = std::env::vars().collect();
+        let environment: Vec<(OsString, OsString)> = std::env::vars_os().collect();
         let (child_input, mut input) = pipe()?;
         let (output, child_output) = pipe()?;
         let (errors, child_errors) = pipe()?;

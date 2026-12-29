@@ -131,6 +131,8 @@ pub trait Provider: Send + Sync {
     fn pair_calls(&self, items: &mut Vec<Value>, text: &str) -> usize;
     fn strip_images(&self, items: &mut [Value]) -> usize;
     fn strip_reasoning(&self, items: &mut Vec<Value>) -> usize;
+    /// Drops the reasoning items that the API says it removed from the request, except those in `keep`.
+    fn prune(&self, _items: &mut Vec<Value>, _entries: &Value, _keep: &[String]) {}
     /// One model call; the normalized response.
     fn send(
         &self,

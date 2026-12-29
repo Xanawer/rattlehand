@@ -110,9 +110,21 @@ pub fn from_str(text: &str) -> Result<Value> {
 pub fn from_slice(bytes: &[u8]) -> Result<Value> {
     match std::str::from_utf8(bytes) {
         Ok(text) => from_str(text),
-        Err(error) => Err(Error {
-            text: format!("'utf-8' codec can't decode the byte in position {}", error.valid_up_to()),
-        }),
+        Err(error) => Err(Error { text: not_utf8(bytes, error.valid_up_to(), error.error_len()) }),
+    }
+}
+
+/// The text of Python's `UnicodeDecodeError` for the `length` bytes at `start`, or all from there when they are cut off.
+fn not_utf8(bytes: &[u8], start: usize, length: Option<usize>) -> String {
+    let first = bytes[start];
+    let why = match length {
+        None => "unexpected end of data",
+        Some(_) if (0xc2..=0xf4).contains(&first) => "invalid continuation byte",
+        Some(_) => "invalid start byte",
+    };
+    match length.unwrap_or(bytes.len() - start) {
+        1 => format!("'utf-8' codec can't decode byte 0x{first:02x} in position {start}: {why}"),
+        more => format!("'utf-8' codec can't decode bytes in position {start}-{}: {why}", start + more - 1),
     }
 }
 

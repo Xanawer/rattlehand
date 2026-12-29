@@ -5,48 +5,11 @@ use rattlehand_json::{Map, Value};
 use crate::sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, IoSlice, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub type Obj = Map;
-
-/// Inode + nanosecond timestamps identifying one immutable file version.
-/// Returns `None` on coarse-timestamp filesystems (`nsec == 0`) so callers bypass caching safely.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FileStamp {
-    dev: u64,
-    ino: u64,
-    len: u64,
-    mtime: i64,
-    mtime_nsec: i64,
-    ctime: i64,
-    ctime_nsec: i64,
-}
-
-impl FileStamp {
-    pub(crate) fn of(meta: &fs::Metadata) -> Option<Self> {
-        let mtime_nsec = meta.mtime_nsec();
-        let ctime_nsec = meta.ctime_nsec();
-        if mtime_nsec == 0 && ctime_nsec == 0 {
-            return None;
-        }
-        Some(Self {
-            dev: meta.dev(),
-            ino: meta.ino(),
-            len: meta.len(),
-            mtime: meta.mtime(),
-            mtime_nsec,
-            ctime: meta.ctime(),
-            ctime_nsec,
-        })
-    }
-
-    pub(crate) fn path(path: &Path) -> Option<Self> {
-        fs::metadata(path).ok().and_then(|m| Self::of(&m))
-    }
-}
 
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
@@ -289,6 +252,69 @@ pub fn which(name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Python's `str.strip()`, which also takes U+001C to U+001F for white space.
+pub fn strip(text: &str) -> &str {
+    text.trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
+}
+
+/// The text as Python reads a text file: each `\r\n` or `\r` becomes `\n`.
+pub fn newlines(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// Python's `repr` of a path.
+pub fn python_repr(text: &str) -> String {
+    let quote = if text.contains('\'') && !text.contains('"') { '"' } else { '\'' };
+    let mut out = String::from(quote);
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\\' => out.push_str("\\\\"),
+            c if c == quote => out.extend(['\\', c]),
+            c if c.is_control() => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
+}
+
+fn random() -> [u8; 16] {
+    let mut bytes = [0u8; 16];
+    let got = std::os::linux::getrandom(&mut bytes, 0);
+    assert!(got == 16, "getrandom gave {got}");
+    bytes
+}
+
+/// A random UUID (version 4) as 32 hexadecimal digits.
+pub fn uuid() -> String {
+    let mut bytes = random();
+    bytes[6] = bytes[6] & 0x0f | 0x40;
+    bytes[8] = bytes[8] & 0x3f | 0x80;
+    digest_hex(&bytes)
+}
+
+/// A random number from 0 to 1.
+pub fn random_unit() -> f64 {
+    let bytes = random();
+    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as f64 / u32::MAX as f64
+}
+
+/// The name of the account that runs this program, as Python's `getpass.getuser()` finds it.
+pub fn user() -> String {
+    for name in ["LOGNAME", "USER", "LNAME", "USERNAME"] {
+        if let Some(user) = std::env::var(name).ok().filter(|user| !user.is_empty()) {
+            return user;
+        }
+    }
+    let id = std::os::linux::getuid().to_string();
+    let accounts = fs::read_to_string("/etc/passwd").unwrap_or_default();
+    let own = accounts.lines().find(|line| line.split(':').nth(2) == Some(id.as_str()));
+    own.and_then(|line| line.split(':').next()).unwrap_or("the current user").to_string()
 }
 
 /// Truncate a string to at most `n` characters (not bytes).

@@ -67,7 +67,20 @@ def whole_pairs(text: str) -> str:
     return "".join("\ufffd" if 0xD800 <= ord(c) < 0xE000 else c for c in text)
 
 
-def wanted(text: str) -> list[str]:
+def not_text() -> bytes:
+    """Text with some bytes changed or cut, so that most of it isn't UTF-8."""
+    raw = bytearray(json.dumps("".join(rng.choice("aé世😀") for _ in range(rng.randrange(1, 5))), ensure_ascii=False).encode())
+    for _ in range(rng.randrange(1, 3)):
+        raw[rng.randrange(len(raw))] = rng.choice([0x80, 0xBF, 0xC0, 0xC2, 0xE0, 0xE2, 0xED, 0xF0, 0xF4, 0xF5, 0xFF, 0x41])
+    return bytes(raw[:rng.randrange(1, len(raw) + 1)])
+
+
+def wanted(text: str | bytes) -> list[str]:
+    if isinstance(text, bytes):
+        try:
+            text = text.decode()
+        except UnicodeDecodeError as exc:
+            return ["e", str(exc), "-"]
     try:
         v = json.loads(text)
         out = ["v", *(whole_pairs(json.dumps(v, **style)) for style in STYLES)]
@@ -88,12 +101,12 @@ def answered(line: str) -> list[str]:
     return out + (["-"] if rest == ["-"] else [bytes.fromhex(rest[0]).decode(), rest[1]])
 
 
-def comparable(text: str, answer: list[str]) -> list[str]:
+def comparable(text: str | bytes, answer: list[str]) -> list[str]:
     """Python has no prefix for a text that is a lone word, number or string, and the agent never asks for one."""
-    return answer if text[:1] in ("{", "[") else answer[:-1 if answer[-1] == "-" else -2]
+    return answer if text[:1] in ("{", "[", b"{", b"[") else answer[:-1 if answer[-1] == "-" else -2]
 
 
-def halves(text: str) -> bool:
+def halves(text: str | bytes) -> bool:
     """Whether a style that escapes would show the difference in half a surrogate pair."""
     try:
         json.dumps(json.loads(text), ensure_ascii=False).encode()
@@ -104,8 +117,9 @@ def halves(text: str) -> bool:
         return False
 
 
-texts = FIXED + [spelled() for _ in range(cases)]
-reply = subprocess.run([program], input="".join(t.encode().hex() + "\n" for t in texts).encode(),
+texts = FIXED + [spelled() for _ in range(cases)] + [not_text() for _ in range(cases // 20)]
+raw = [t if isinstance(t, bytes) else t.encode() for t in texts]
+reply = subprocess.run([program], input="".join(t.hex() + "\n" for t in raw).encode(),
                        stdout=subprocess.PIPE, check=True, timeout=60).stdout.decode().split("\n")[:-1]
 assert len(reply) == len(texts), (len(reply), len(texts))
 wrong = read = 0

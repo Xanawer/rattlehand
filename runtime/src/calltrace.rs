@@ -240,7 +240,8 @@ impl Trace {
     }
 
     pub fn response(&mut self, n: i64, ok: bool, mut fields: Map) {
-        if let Some(Value::Array(out)) = fields.remove("output") {
+        // Replaced where it is, since the order of the fields is part of the record.
+        if let Some(Value::Array(out)) = fields.get("output").cloned() {
             let mut pending = String::new();
             let hs: Vec<Value> = out.iter().map(|it| Value::String(self.put_buffered(it, &mut pending))).collect();
             self.flush_blobs(&pending);

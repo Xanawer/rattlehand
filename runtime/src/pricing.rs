@@ -4,7 +4,8 @@
 //! LONG_CONTEXT_ABOVE) input tokens is billed entirely at its "long" rates. `pricing_per_token` in a session's
 //! config.json overrides this table.
 
-use crate::util::float;
+use crate::util::{self, float};
+use crate::auth;
 use rattlehand_json::{Map, Value};
 use std::sync::OnceLock;
 
@@ -96,6 +97,16 @@ pub fn table() -> &'static Vec<(&'static str, Value)> {
 
 pub fn lookup(name: &str) -> Option<&'static Value> {
     table().iter().find(|(k, _)| *k == name).map(|(_, v)| v)
+}
+
+/// Prices per token from models.json in Rattlehand's own folder, for a model that isn't in the table.
+pub fn cached(model: &str) -> Option<Value> {
+    let data = util::read_json(&auth::home().join("models.json")).ok()?;
+    let base = base_model(model);
+    let own = [model, base.as_str(), base.to_lowercase().as_str()]
+        .iter()
+        .find_map(|name| data["models"][*name]["pricing"].as_object().cloned())?;
+    Some(Value::Object(own))
 }
 
 /// The model's own name without a gateway or provider prefix, for the built-in tables: gw-gpt-6-astra ->

@@ -220,6 +220,16 @@ fn edit_tokens(value: &Value, out: &mut Vec<(char, String)>) {
     }
 }
 
+/// Whether an item is a user message of images and perhaps text.
+pub fn image_message(item: &Value) -> bool {
+    if item["role"] != "user" || !(item["type"].is_null() || item["type"] == "message") {
+        return false;
+    }
+    let mut parts = vec![];
+    edit_tokens(&item["content"], &mut parts);
+    parts.iter().any(|part| part.0 == 'i') && parts.iter().all(|part| ['i', 't'].contains(&part.0))
+}
+
 /// When an edit only puts images into the transcript, the way the prompt tells the model to view one, the new
 /// images' sizes; None when it changed anything else.
 pub fn viewed_images(before: &Value, after: &Value) -> Option<Vec<Value>> {

@@ -8,9 +8,11 @@
 //! `std::process` can't do this: it has no way to call `setsid`. This starts a child as it does: everything the child
 //! needs is made before the `fork`, and between the `fork` and the `execve` the child only makes system calls.
 
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Error, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::{linux, unproved};
 use std::path::Path;
 use std::sync::Mutex;
@@ -86,15 +88,15 @@ struct Strings {
     table: Vec<u8>,
 }
 
-fn strings(all: &[String]) -> io::Result<Strings> {
+fn strings(all: &[Vec<u8>]) -> io::Result<Strings> {
     let mut bytes = Vec::new();
     let mut starts = Vec::new();
     for one in all {
-        if one.as_bytes().contains(&0) {
+        if one.contains(&0) {
             return Err(Error::new(io::ErrorKind::InvalidInput, "embedded null byte"));
         }
         starts.push(bytes.len());
-        bytes.extend_from_slice(one.as_bytes());
+        bytes.extend_from_slice(one);
         bytes.push(0);
     }
     let base = bytes.as_ptr() as usize;
@@ -107,14 +109,16 @@ fn strings(all: &[String]) -> io::Result<Strings> {
 }
 
 /// Where `program` may be: itself if it has a slash, and otherwise in each folder of `PATH`.
-fn candidates(program: &str, environment: &[(String, String)]) -> Vec<Vec<u8>> {
+fn candidates(program: &str, environment: &[(OsString, OsString)]) -> Vec<Vec<u8>> {
+    let own = [program.as_bytes(), b"\0"].concat();
     if program.contains('/') {
-        return vec![format!("{program}\0").into_bytes()];
+        return vec![own];
     }
-    let path = environment.iter().find(|(name, _)| name == "PATH").map_or("/bin:/usr/bin", |(_, value)| value);
-    path.split(':')
-        .map(|folder| if folder.is_empty() { "." } else { folder })
-        .map(|folder| format!("{folder}/{program}\0").into_bytes())
+    let path = environment.iter().find(|(name, _)| name.as_bytes() == b"PATH");
+    let path = path.map_or(&b"/bin:/usr/bin"[..], |(_, value)| value.as_bytes());
+    path.split(|byte| *byte == b':')
+        .map(|folder| if folder.is_empty() { &b"."[..] } else { folder })
+        .map(|folder| [folder, b"/", own.as_slice()].concat())
         .collect()
 }
 
@@ -125,21 +129,44 @@ pub struct Session {
     ended: Mutex<Option<i32>>,
 }
 
+/// Why a program did not start.
+#[derive(Debug)]
+pub struct NotStarted {
+    pub why: Error,
+    /// Whether it was the folder that could not be used.
+    pub folder: bool,
+}
+
+impl From<Error> for NotStarted {
+    fn from(why: Error) -> Self {
+        NotStarted { why, folder: false }
+    }
+}
+
+impl From<NotStarted> for Error {
+    fn from(from: NotStarted) -> Self {
+        from.why
+    }
+}
+
 /// Starts `words[0]` with the arguments `words[1..]` in `folder`. The child has `streams` as its streams 0, 1, 2, ….
 pub fn start(
     words: &[String],
-    environment: &[(String, String)],
+    environment: &[(OsString, OsString)],
     folder: Option<&Path>,
     streams: &[&File],
-) -> io::Result<Session> {
+) -> Result<Session, NotStarted> {
     let paths = candidates(&words[0], environment);
-    let argv = strings(words)?;
-    let envp = strings(&environment.iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>())?;
-    let folder = folder.map(|folder| format!("{}\0", folder.display()).into_bytes());
+    let argv = strings(&words.iter().map(|word| word.as_bytes().to_vec()).collect::<Vec<_>>())?;
+    let variable = |(name, value): &(OsString, OsString)| [name.as_bytes(), b"=", value.as_bytes()].concat();
+    let envp = strings(&environment.iter().map(variable).collect::<Vec<_>>())?;
+    let folder = folder.map(|folder| [folder.as_os_str().as_bytes(), b"\0"].concat());
     let copies = streams.iter().map(|stream| copy(stream)).collect::<io::Result<Vec<_>>>()?;
     let numbers: Vec<u32> = copies.iter().map(|copy| copy.as_raw_fd() as u32).collect();
-    let (mut report, child_report) = pipe()?;
-    let child_report = copy(&child_report)?;
+    // Only the copy may stay open: `report` ends when the last writing end is closed.
+    let (mut report, low_report) = pipe()?;
+    let child_report = copy(&low_report)?;
+    drop(low_report);
     let errors = child_report.as_raw_fd() as u32;
 
     let pid = unsafe { unproved::fork() };
@@ -153,9 +180,10 @@ pub fn start(
     // The pipe closes when `execve` works, and has the error's number when it doesn't.
     let mut why = Vec::new();
     report.read_to_end(&mut why)?;
-    if why.len() == 4 {
+    if let [a, b, c, d, folder] = why[..] {
         session.wait()?;
-        return Err(Error::from_raw_os_error(i32::from_le_bytes([why[0], why[1], why[2], why[3]])));
+        let why = Error::from_raw_os_error(i32::from_le_bytes([a, b, c, d]));
+        return Err(NotStarted { why, folder: folder != 0 });
     }
     Ok(session)
 }
@@ -177,8 +205,10 @@ unsafe fn run_child(
     if failed >= 0 {
         failed = unproved::set_signal_mask(2, &[0; 8], None);
     }
+    let mut no_folder = false;
     if let (true, Some(folder)) = (failed >= 0, folder) {
         failed = linux::chdir(folder);
+        no_folder = failed < 0;
     }
     let mut to = 0;
     while to < streams.len() && failed >= 0 {
@@ -202,7 +232,8 @@ unsafe fn run_child(
             failed = result;
         }
     }
-    linux::write(errors, &(-failed as i32).to_le_bytes());
+    let [a, b, c, d] = (-failed as i32).to_le_bytes();
+    linux::write(errors, &[a, b, c, d, u8::from(no_folder)]);
     unproved::exit_group_at_once(127);
     std::process::abort()
 }

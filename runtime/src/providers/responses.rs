@@ -333,6 +333,17 @@ impl Provider for Responses {
         before - items.len()
     }
 
+    fn prune(&self, items: &mut Vec<Value>, entries: &Value, keep: &[String]) {
+        let entries = entries.as_array().map_or(&[][..], Vec::as_slice);
+        let removed: Vec<&str> = entries
+            .iter()
+            .filter(|entry| entry["type"] == "reasoning" && entry["action"] == "removed")
+            .filter_map(|entry| entry["id"].as_str())
+            .filter(|id| !id.is_empty() && !keep.iter().any(|kept| kept == id))
+            .collect();
+        items.retain(|it| ty(it) != "reasoning" || !it["id"].as_str().is_some_and(|id| removed.contains(&id)));
+    }
+
     fn send(
         &self,
         req: &mut Request,

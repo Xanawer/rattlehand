@@ -3,10 +3,13 @@
 //! Most of this comes from FreehandR, the port to Rust, and follows Freehand 0.2.1. What is proved is in other crates:
 //! the JSON writer in `rattlehand_json`, and `rattlehand_core`.
 
+pub mod agent;
 pub mod auth;
 mod base64;
 pub mod calltrace;
 pub mod compaction;
+pub mod config;
+pub mod errors;
 pub mod http;
 pub mod imagefiles;
 pub mod images;
