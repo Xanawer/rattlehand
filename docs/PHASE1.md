@@ -8,8 +8,9 @@ Work in progress. [PLAN.md](PLAN.md) has the criteria.
 |---|---|
 | JSON (`json/`) | The writer is proved. The reader isn't yet. Both give the same as Python's `json` on 100,000 random texts. |
 | Providers, images, prices, compaction, call trace (`runtime/`) | Give the same as Freehand 0.2.1 on 9,988 cases for each of two seeds, against a stand-in for the transport |
-| The agent (`runtime/`, `cli/`) on OpenAI's Responses API, Anthropic's Messages API and Chat Completions | Does the same as Freehand 0.2.1 in 216 of 218 scripted cases with 604 requests. In the other two, Freehand fails and Rattlehand goes on. `tests/oracle.py` runs both programs and compares every request, file and trace. |
+| The agent (`runtime/`, `cli/`) on OpenAI's Responses API, Anthropic's Messages API and Chat Completions | Does the same as Freehand 0.2.1 in 226 of 228 scripted cases with 634 requests, among them timeouts, kills, interrupts and Freehand's `trace --verify`. In the other two, Freehand fails and Rattlehand goes on. `tests/oracle.py` runs both programs and compares every request, file and trace. |
 | Freehand's own tests, run on Rattlehand | Of the 85 that start the agent as a program, 79 pass. The other six want Freehand's version number, its Python file or a sign-in. |
+| Crashes | `tests/crash.py` kills the program at random moments and starts it again. In 60 sessions with 761 kills, each task got done, no command ran twice and no file was broken. |
 | The four proofs that are left | Not started |
 
 `tests/oracle.py` masks times, IDs and the version, and has a list of the few texts that differ on purpose.
@@ -40,4 +41,6 @@ most of the agent's loop, and what Freehand 0.2.1 does differently.
 - A transcript from Anthropic's API keeps the order in which the service sent the fields of a block. Freehand has the
   order of Anthropic's package.
 - A tool call with half a surrogate pair in its command runs, with U+FFFD in its place. Freehand's program crashes.
+- A program that finds its session locked waits half a second before it says so, since a command that was just being
+  started can hold the lock of a killed program for a moment.
 - After a crash, `last_error.txt` has the error without a stack trace.

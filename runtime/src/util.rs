@@ -172,6 +172,17 @@ impl FileLock {
         Ok(FileLock { file })
     }
 
+    /// The lock within half a second, or None when another process holds it.
+    pub fn exclusive_soon(path: &Path) -> io::Result<Option<FileLock>> {
+        for _ in 0..20 {
+            if let Some(lock) = Self::try_exclusive(path)? {
+                return Ok(Some(lock));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        Self::try_exclusive(path)
+    }
+
     /// The lock now, or None when another process holds it.
     pub fn try_exclusive(path: &Path) -> io::Result<Option<FileLock>> {
         let file = Self::open(path)?;

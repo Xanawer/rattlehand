@@ -43,6 +43,8 @@ pub enum CallError {
     },
     /// The stream ended before its final event; the request did not succeed.
     StreamInterrupted(String),
+    /// The same, because reading it failed: Python's class and text of the error.
+    Cut(&'static str, String),
     /// No answer at all: the connection, not the service.
     Net(NetError),
     /// The reply could not be parsed.
@@ -326,15 +328,15 @@ impl<'a> Sse<'a> {
 }
 
 fn read_failure(e: ReadError) -> CallError {
-    CallError::StreamInterrupted(match e {
-        ReadError::Cancelled => return CallError::Cancelled,
-        ReadError::Stalled(limit) => format!(
-            "the service did not answer in time (only keep-alives and no reply data for {} s)",
-            crate::util::fmt_g(limit.as_secs_f64())
-        ),
-        ReadError::Net(NetError::Timeout(_)) => "the service did not answer in time".into(),
-        ReadError::Net(n) => format!("the connection was cut before the reply was finished ({})", n.message()),
-    })
+    match e {
+        ReadError::Cancelled => CallError::Cancelled,
+        ReadError::Stalled(limit) => {
+            let limit = crate::util::fmt_g(limit.as_secs_f64());
+            CallError::Cut("StreamStalled", format!("only keep-alives and no reply data for {limit} s"))
+        }
+        ReadError::Net(NetError::Timeout(error)) => CallError::Cut("TimeoutError", error),
+        ReadError::Net(why) => CallError::Cut("URLError", why.message().to_string()),
+    }
 }
 
 /// A non-streamed reply that came with HTTP 200: an "error" body is a StreamFailure, anything not `complete` an

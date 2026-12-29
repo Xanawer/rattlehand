@@ -800,6 +800,7 @@ impl Agent {
                     CallError::Http { status, body, .. } => ("HTTPStatusError", Some(*status), None, body.clone()),
                     CallError::StreamFailure { code, body, .. } => ("StreamFailure", None, code.clone(), body.clone()),
                     CallError::StreamInterrupted(why) => ("StreamInterrupted", None, None, why.clone()),
+                    CallError::Cut(class, error) => (*class, None, None, error.clone()),
                     CallError::Net(NetError::Timeout(why)) => ("TimeoutError", None, None, why.clone()),
                     CallError::Net(why) => ("URLError", None, None, why.message().to_string()),
                     CallError::Json(why) => ("JSONDecodeError", None, None, why.clone()),
@@ -1004,7 +1005,7 @@ impl Agent {
                     let code = code.as_deref().unwrap_or("None");
                     (error, format!("the stream failed ({code})"), retry_after)
                 }
-                Err(SendFail::Call(CallError::StreamInterrupted(_))) => {
+                Err(SendFail::Call(CallError::StreamInterrupted(_) | CallError::Cut(..))) => {
                     let reason = "the connection was cut before the reply was finished";
                     (ModelError::new(0, reason), reason.to_string(), None)
                 }
@@ -1539,7 +1540,8 @@ impl Agent {
     /// Work on task.md until the model replies without a tool call or a stop condition is reached.
     pub fn run(&mut self) -> Result<i32, Stop> {
         let lock = self.state_dir.join("session.lock");
-        let Some(_lock) = FileLock::try_exclusive(&lock)? else {
+        // A program that was killed just as it started a command leaves the lock to the new process for a moment.
+        let Some(_lock) = FileLock::exclusive_soon(&lock)? else {
             let name = self.h.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
             return Err(Stop::Busy(format!("session {name} is already running in another process")));
         };

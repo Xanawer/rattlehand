@@ -58,6 +58,9 @@ KNOWN = [
     (r'("error_type": ?)"(?:RemoteDisconnected|ConnectionError)"', r'\1"URLError"'),
     (r"(?:ConnectionError: )?Anthropic API connection failed: Connection error\. \(Server disconnected without sending "
      r"a response\.\)", "Empty reply from server"),
+    # In the trace, an interrupt has the name of Rattlehand's own error.
+    ('"error_type":"KeyboardInterrupt"', '"error_type":"Cancelled"'),
+    ("already running in another Freehand process", "already running in another process"),
     # A warning of Anthropic's package.
     (r"(?m)^.*DeprecationWarning: The model .*\n.*\n.*\n", ""),
     # It has fewer providers and no sign-ins.
@@ -69,7 +72,7 @@ KNOWN = [
      r"\1 (max_turns in config.json)"),
     ("max_turns= 1  reached", "max_turns=1 reached"),
     # It has no stack to print.
-    (r"(?m)^Traceback \(most recent call last\):\n(?: .*\n|\n|During handling .*\n)*KeyboardInterrupt$",
+    (r"(?m)^Traceback \(most recent call last\):\n(?:(?!KeyboardInterrupt$).*\n)*KeyboardInterrupt$",
      "interrupted (SIGINT)"),
     (r"(?m)^Traceback \(most recent call last\):\n(?: .*\n)*", ""),
 ]
@@ -299,8 +302,8 @@ class Side:
         self.server.play(*script)
         self.claude = config.get("provider") == "anthropic"
         for folder in (self.h, self.work, self.home):
-            folder.mkdir(parents=True)
-        (self.home / ".freehand").mkdir(mode=0o700)
+            folder.mkdir(parents=True, exist_ok=True)
+        (self.home / ".freehand").mkdir(mode=0o700, exist_ok=True)
         if self.name == "python":
             shutil.copytree(self.runtime, self.h / "src", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copyfile(self.runtime.parent / "prompt.md", self.h / "prompt.md")
@@ -411,7 +414,7 @@ class Side:
             seen[f"request {k} body"] = mask(raw.decode())
         for path in sorted(self.base.rglob("*")):
             name = str(path.relative_to(self.base))
-            if name.startswith("session/src") or trace in path.parents:
+            if (self.h / "src") in (path, *path.parents) or trace in path.parents:
                 continue
             kind = f"mode {path.lstat().st_mode & 0o7777:o}\n"
             if path.is_symlink():
@@ -820,6 +823,83 @@ def interrupted_during_a_command(t):
     process.send_signal(signal.SIGINT)
     t.finish(process)
     t.run()
+
+
+def pause(seconds, *sent, alive=False):
+    """Sends these events, if any, and then nothing for this long, or only comments."""
+    def step(handler, body, k):
+        if sent:
+            stream(handler, sent)
+        for _ in range(round(seconds * 10)):
+            if alive:
+                handler.wfile.write(b": still here\n\n")
+                handler.wfile.flush()
+            time.sleep(0.1)
+    return step
+
+
+BEGUN = [{"type": "response.created", "response": {"id": "r", "status": "in_progress", "output": []}},
+         {"type": "response.output_text.delta", "output_index": 0, "delta": "half"}]
+
+
+@cases(before=((), False), during=(BEGUN, False), alive=(BEGUN, True))
+def silent_service(t, sent, alive):
+    t.session(ok(bash(1, "echo hi")), pause(1.5, *sent, alive=alive), ok(say("ok")), stream_idle_timeout_ms=500)
+    t.run()
+
+
+@cases(kill=(signal.SIGKILL,), interrupt=(signal.SIGINT,), terminate=(signal.SIGTERM,))
+def stopped_during_a_reply(t, number):
+    t.session(ok(bash(1, "echo hi")), pause(3, *BEGUN), ok(say("ok")))
+    process = t.start()
+    t.wait_for(lambda: len(t.server.requests) == 2)
+    time.sleep(0.2)
+    process.send_signal(number)
+    t.finish(process)
+    t.run()
+
+
+@case
+def stopped_during_a_wait_for_a_retry(t):
+    t.session(ok(bash(1, "echo hi")), fail(500, {"error": {"message": "no"}}, Retry_After="30"), ok(say("ok")))
+    process = t.start()
+    t.wait_for(lambda: "retrying in" in (t.h / "log" / "harness.log").read_text())
+    process.send_signal(signal.SIGINT)
+    t.finish(process)
+    t.run()
+
+
+@case
+def two_at_once(t):
+    t.session(ok(bash(1, "touch begun; sleep 1")), ok(say("ok")))
+    process = t.start()
+    t.wait_for((t.work / "begun").exists)
+    t.run()
+    t.finish(process)
+
+
+@case
+def command_that_ignores_the_end(t):
+    t.session(ok(bash(1, "trap '' TERM INT HUP; echo begun; sleep 30", timeout_s=1)),
+              ok(bash(2, "setsid sleep 0.5 & echo parent")), ok(say("ok")))
+    t.run()
+
+
+@case
+def trace_command(t):
+    """Freehand's `trace --verify` on the session, which lies where Freehand looks for it."""
+    t.h = t.home / ".freehand" / "sessions" / "20260101-000000-abcdef"
+    t.session(ok(bash(1, edit("t['items'][0]['content'][0]['text'] = 'größe'"))), fail(503, "busy"),
+              ok(bash(2, "echo hi")), ok(say("ok")))
+    t.run()
+    source = str(t.runtime.parents[1])
+    for options in ([], ["--verify"], ["--request", "2"]):
+        done = subprocess.run([sys.executable, "-B", "-m", "freehand", "trace", t.h.name, *options], cwd=t.work,
+                              env={**os.environ, "PYTHONPATH": source, "FREEHAND_HOME": str(t.home / ".freehand")},
+                              capture_output=True, text=True, timeout=30)
+        t.seen[f"trace {' '.join(options)}"] = f"exit {done.returncode}\n{done.stdout}\n{done.stderr}"
+        if options == ["--verify"] and not done.stdout.startswith("4 of 4 requests rebuild exactly"):
+            t.seen["trace command"] = f"{t.name}: {done.stdout}"
 
 
 # The same on Anthropic's Messages API and on Chat Completions.
