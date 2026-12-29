@@ -1,0 +1,172 @@
+//! The writer. Its contract gives every byte of the text.
+
+use crate::Value;
+
+/// How the text is laid out. Text that isn't ASCII is never escaped here.
+#[derive(Clone, Copy, Drop)]
+pub enum Layout {
+    /// `[1, 2]`, as `json.dumps(value, ensure_ascii=False)` writes it.
+    Spaced,
+    /// `[1,2]`, as with `separators=(",", ":")`.
+    Compact,
+    /// Each item on a line of its own, as with `indent=1`.
+    Lines,
+}
+
+#[never_panics]
+fn put(out: &mut Vec<u8>, text: &[u8])
+    ensures { out.new ≡ out.old ++ text.now }
+{
+    for &byte in text {
+        out.push(byte);
+    }
+}
+
+/// A digit from 0 to 15 in hex.
+#[never_panics]
+fn hex(digit: u8) -> u8
+    requires { digit < 16 }
+    ensures { result ≡ specs.hex digit }
+{
+    if digit < 10 { 48 + digit } else { 87 + digit }
+}
+
+#[never_panics]
+fn put_escaped(out: &mut Vec<u8>, byte: u8)
+    ensures { out.new ≡ out.old ++ specs.escaped byte }
+{
+    if byte == 34 {
+        return put(out, &[92, 34]);
+    }
+    if byte == 92 {
+        return put(out, &[92, 92]);
+    }
+    if byte == 10 {
+        return put(out, &[92, 110]);
+    }
+    if byte == 13 {
+        return put(out, &[92, 114]);
+    }
+    if byte == 9 {
+        return put(out, &[92, 116]);
+    }
+    if byte == 8 {
+        return put(out, &[92, 98]);
+    }
+    if byte == 12 {
+        return put(out, &[92, 102]);
+    }
+    if byte < 32 {
+        return put(out, &[92, 117, 48, 48, hex(byte / 16), hex(byte % 16)]);
+    }
+    out.push(byte);
+}
+
+#[never_panics]
+fn put_quoted(out: &mut Vec<u8>, text: &[u8])
+    ensures { out.new ≡ out.old ++ specs.quoted text.now }
+{
+    out.push(34);
+    for &byte in text {
+        put_escaped(out, byte);
+    }
+    out.push(34);
+}
+
+/// A newline and `depth` spaces.
+#[never_panics]
+fn put_line(out: &mut Vec<u8>, depth: usize)
+    ensures { out.new ≡ out.old ++ specs.line depth }
+{
+    out.push(10);
+    let mut left = depth;
+    while left > 0 {
+        out.push(32);
+        left -= 1;
+    }
+}
+
+/// What comes before an item: a comma, unless it is the first, and the space or the line that the layout wants.
+#[never_panics]
+fn put_before(out: &mut Vec<u8>, layout: Layout, first: bool, depth: usize)
+    ensures { out.new ≡ out.old ++ specs.before layout first depth }
+{
+    if !first {
+        out.push(44);
+    }
+    match layout {
+        Layout::Spaced => {
+            if !first {
+                out.push(32);
+            }
+        }
+        Layout::Compact => {}
+        Layout::Lines => put_line(out, depth),
+    }
+}
+
+/// What comes before the bracket that ends a list or an object with something in it.
+#[never_panics]
+fn put_end(out: &mut Vec<u8>, layout: Layout, empty: bool, depth: usize)
+    ensures { out.new ≡ out.old ++ specs.end layout empty depth }
+{
+    if empty {
+        return;
+    }
+    if let Layout::Lines = layout {
+        put_line(out, depth);
+    }
+}
+
+#[never_panics]
+fn put_colon(out: &mut Vec<u8>, layout: Layout)
+    ensures { out.new ≡ out.old ++ specs.colon layout }
+{
+    out.push(58);
+    match layout {
+        Layout::Compact => {}
+        Layout::Spaced => out.push(32),
+        Layout::Lines => out.push(32),
+    }
+}
+
+/// Adds the text of `value` to `out`. `depth` is how many lists and objects hold it.
+pub fn write(value: &Value, layout: Layout, depth: usize, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.text layout depth value.now }
+{
+    let inside = match depth.checked_add(1) {
+        Some(inside) => inside,
+        None => panic!("a value this deep can't exist"),
+    };
+    match value {
+        Value::Null => put(out, &[110, 117, 108, 108]),
+        Value::Bool(true) => put(out, &[116, 114, 117, 101]),
+        Value::Bool(false) => put(out, &[102, 97, 108, 115, 101]),
+        Value::Number(number) => put(out, number.text.as_bytes()),
+        Value::String(text) => put_quoted(out, text.as_bytes()),
+        Value::Array(items) => {
+            out.push(91);
+            let mut first = true;
+            for item in items {
+                put_before(out, layout, first, inside);
+                first = false;
+                write(item, layout, inside, out);
+            }
+            put_end(out, layout, first, depth);
+            out.push(93);
+        }
+        Value::Object(map) => {
+            out.push(123);
+            let mut first = true;
+            for field in &map.fields {
+                put_before(out, layout, first, inside);
+                first = false;
+                put_quoted(out, field.0.as_bytes());
+                put_colon(out, layout);
+                write(&field.1, layout, inside, out);
+            }
+            put_end(out, layout, first, depth);
+            out.push(125);
+        }
+    }
+}

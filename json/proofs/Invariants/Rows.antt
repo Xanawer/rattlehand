@@ -1,0 +1,70 @@
+-- What a loop still has to write, said of a list. In a value, an array is a list of the type's own kind.
+
+use Rattle.rattlehand_json.specs as specs
+from Rattle.rattlehand_json.types use
+    Array, Map, Map-pair-list, Map-pair-list-back, Map-pair-list-cons, Map-pair-list-nil, Map-pair-list-view,
+    Map-pair-list-view-back, Map-pair-make, Object, Value, Value-list, Value-list-back, Value-list-cons,
+    Value-list-nil, Value-list-view, Value-list-view-back, make, write-Layout
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, [], cond, false, refl, true, ℕ, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub none_left {𝓁} : {A : Type 𝓁} → List A → Bool
+none_left [] = true
+none_left (_ ∷ _) = false
+
+abbrev pub row : (layout : write-Layout) (depth : ℕ) (first : Bool) → List Value → List ℕ
+row _ _ _ [] = []
+row layout depth first (item ∷ rest) =
+    specs.before layout first depth ++ (specs.text layout depth item ++ row layout depth false rest)
+
+abbrev pub fields_row : (layout : write-Layout) (depth : ℕ) (first : Bool) → List (List ℕ × Value) → List ℕ
+fields_row _ _ _ [] = []
+fields_row layout depth first (field ∷ rest) =
+    specs.before layout first depth
+      ++ (specs.quoted field.0 ++ (specs.colon layout ++ (specs.text layout depth field.1 ++ fields_row layout depth false rest)))
+
+pub row-view : (layout : write-Layout) (depth : ℕ) (first : Bool) (items : Value-list)
+    → row layout depth first (Value-list-view items) ≡ specs.items_text layout depth first items
+row-view _ _ _ Value-list-nil = refl
+row-view layout depth first (Value-list-cons item rest) =
+    λ i. specs.before layout first depth ++ (specs.text layout depth item ++ row-view layout depth false rest i)
+
+pub fields_row-view : (layout : write-Layout) (depth : ℕ) (first : Bool) (fields : Map-pair-list)
+    → fields_row layout depth first (Map-pair-list-view fields) ≡ specs.fields_text layout depth first fields
+fields_row-view _ _ _ Map-pair-list-nil = refl
+fields_row-view layout depth first (Map-pair-list-cons (Map-pair-make name value) rest) =
+    λ i. specs.before layout first depth
+      ++ (specs.quoted name ++ (specs.colon layout ++ (specs.text layout depth value ++ fields_row-view layout depth false rest i)))
+
+none_left-items : (items : Value-list) → none_left (Value-list-view items) ≡ specs.no_items items
+none_left-items Value-list-nil = refl
+none_left-items (Value-list-cons _ _) = refl
+
+none_left-fields : (fields : Map-pair-list) → none_left (Map-pair-list-view fields) ≡ specs.no_fields fields
+none_left-fields Map-pair-list-nil = refl
+none_left-fields (Map-pair-list-cons _ _) = refl
+
+pub array-text : {value : Value} (layout : write-Layout) (depth : ℕ) (items : List Value)
+    → value ≡ Array (Value-list-back items)
+    → specs.text layout depth value
+      ≡ 91 ∷ (row layout (suc depth) true items ++ (specs.end layout (none_left items) depth ++ 93 ∷ []))
+array-text layout depth items is =
+    ap (specs.text layout depth) is
+    ∙ ap (λ inner. 91 ∷ (inner ++ (specs.end layout (specs.no_items (Value-list-back items)) depth ++ 93 ∷ [])))
+        (sym (row-view layout (suc depth) true _) ∙ ap (row layout (suc depth) true) (Value-list-view-back items))
+    ∙ ap (λ empty. 91 ∷ (row layout (suc depth) true items ++ (specs.end layout empty depth ++ 93 ∷ [])))
+        (sym (none_left-items _) ∙ ap none_left (Value-list-view-back items))
+
+pub object-text : {value : Value} (layout : write-Layout) (depth : ℕ) (fields : List (List ℕ × Value))
+    → value ≡ Object (make (Map-pair-list-back fields))
+    → specs.text layout depth value
+      ≡ 123 ∷ (fields_row layout (suc depth) true fields ++ (specs.end layout (none_left fields) depth ++ 125 ∷ []))
+object-text layout depth fields is =
+    ap (specs.text layout depth) is
+    ∙ ap (λ inner. 123 ∷ (inner ++ (specs.end layout (specs.no_fields (Map-pair-list-back fields)) depth ++ 125 ∷ [])))
+        (sym (fields_row-view layout (suc depth) true _)
+          ∙ ap (fields_row layout (suc depth) true) (Map-pair-list-view-back fields))
+    ∙ ap (λ empty. 123 ∷ (fields_row layout (suc depth) true fields ++ (specs.end layout empty depth ++ 125 ∷ [])))
+        (sym (none_left-fields _) ∙ ap none_left (Map-pair-list-view-back fields))

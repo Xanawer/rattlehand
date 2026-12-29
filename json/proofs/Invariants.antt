@@ -1,0 +1,35 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+pub mod Rows
+
+from Rattle.rattlehand_json.crate.given use write-put-given, write-put_line-given, write-put_quoted-given, write-write-given
+from Rattle.rattlehand_json.crate.invariants.Rows use fields_row, none_left, row
+use Rattle.rattlehand_json.specs as specs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, [], cond, false, ℕ, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌
+
+abbrev pub write-put {𝓁} : write-put-given {𝓁, _}
+write-put = record { loop-byte = λ now. now.out.old ++ now.byte-iterator ≡ now.args.out.old ++ now.text.now; }
+
+abbrev pub write-put_quoted {𝓁} : write-put_quoted-given {𝓁, _}
+write-put_quoted = record {
+  loop-byte = λ now.
+    now.out.old ++ (specs.escape now.byte-iterator ++ 34 ∷ []) ≡ now.args.out.old ++ specs.quoted now.text.now;
+}
+
+abbrev pub write-put_line {𝓁} : write-put_line-given {𝓁, _}
+write-put_line = record {
+  loop-left = λ now. now.out.old ++ specs.spaces now.left ≡ now.args.out.old ++ specs.line now.args.depth;
+}
+
+abbrev pub write-write {𝓁} : write-write-given {𝓁, _}
+write-write = record {
+  loop-item = λ now.
+    now.out.old ++ (row now.args.layout (1 + now.args.depth) now.first now.item-iterator
+        ++ (specs.end now.args.layout (cond now.first (none_left now.item-iterator) false) now.args.depth ++ 93 ∷ []))
+      ≡ now.args.out.old ++ specs.text now.args.layout now.args.depth now.args.value.now;
+  loop-field = λ now.
+    now.out.old ++ (fields_row now.args.layout (1 + now.args.depth) now.first now.field-iterator
+        ++ (specs.end now.args.layout (cond now.first (none_left now.field-iterator) false) now.args.depth ++ 125 ∷ []))
+      ≡ now.args.out.old ++ specs.text now.args.layout now.args.depth now.args.value.now;
+}

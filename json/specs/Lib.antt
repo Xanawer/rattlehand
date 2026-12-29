@@ -1,0 +1,82 @@
+-- The text of a JSON value, as Python's `json.dumps` writes it with `ensure_ascii=False`. Text is UTF-8 bytes.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, ltb, true, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌/◌, ◌∷◌
+from Rattle.rattlehand_json.types use
+    Array, Bool as Boolean, Compact, Lines, Map, Map-pair-list, Map-pair-list-cons, Map-pair-list-nil, Map-pair-make, Null, Number,
+    Object, Spaced, String, Value, Value-list, Value-list-cons, Value-list-nil, make, write-Layout
+
+abbrev pub hex : ℕ → ℕ
+hex digit = cond (ltb digit 10) (48 + digit) (87 + digit)
+
+abbrev pub escaped : ℕ → List ℕ
+escaped byte =
+    cond (eqb byte 34) (92 ∷ 34 ∷ [])
+    (cond (eqb byte 92) (92 ∷ 92 ∷ [])
+    (cond (eqb byte 10) (92 ∷ 110 ∷ [])
+    (cond (eqb byte 13) (92 ∷ 114 ∷ [])
+    (cond (eqb byte 9) (92 ∷ 116 ∷ [])
+    (cond (eqb byte 8) (92 ∷ 98 ∷ [])
+    (cond (eqb byte 12) (92 ∷ 102 ∷ [])
+    (cond (ltb byte 32) (92 ∷ 117 ∷ 48 ∷ 48 ∷ hex (byte / 16) ∷ hex (byte % 16) ∷ [])
+      (byte ∷ []))))))))
+
+abbrev pub escape : List ℕ → List ℕ
+escape [] = []
+escape (byte ∷ rest) = escaped byte ++ escape rest
+
+abbrev pub quoted : List ℕ → List ℕ
+quoted chars = 34 ∷ (escape chars ++ 34 ∷ [])
+
+-- A newline and `depth` spaces.
+abbrev pub spaces : ℕ → List ℕ
+spaces zero = []
+spaces (suc depth) = 32 ∷ spaces depth
+
+abbrev pub line : ℕ → List ℕ
+line depth = 10 ∷ spaces depth
+
+abbrev pub before : (layout : write-Layout) (first : Bool) (depth : ℕ) → List ℕ
+before Spaced first _ = cond first [] (44 ∷ 32 ∷ [])
+before Compact first _ = cond first [] (44 ∷ [])
+before Lines first depth = cond first (line depth) (44 ∷ line depth)
+
+abbrev pub end : (layout : write-Layout) (empty : Bool) (depth : ℕ) → List ℕ
+end Spaced _ _ = []
+end Compact _ _ = []
+end Lines empty depth = cond empty [] (line depth)
+
+abbrev pub colon : write-Layout → List ℕ
+colon Spaced = 58 ∷ 32 ∷ []
+colon Compact = 58 ∷ []
+colon Lines = 58 ∷ 32 ∷ []
+
+abbrev pub no_items : Value-list → Bool
+no_items Value-list-nil = true
+no_items (Value-list-cons _ _) = false
+
+abbrev pub no_fields : Map-pair-list → Bool
+no_fields Map-pair-list-nil = true
+no_fields (Map-pair-list-cons _ _) = false
+
+abbrev mutual
+  pub text : (layout : write-Layout) (depth : ℕ) → Value → List ℕ
+  text _ _ Null = 110 ∷ 117 ∷ 108 ∷ 108 ∷ []
+  text _ _ (Boolean value) = cond value (116 ∷ 114 ∷ 117 ∷ 101 ∷ []) (102 ∷ 97 ∷ 108 ∷ 115 ∷ 101 ∷ [])
+  text _ _ (Number number) = number.text
+  text _ _ (String chars) = quoted chars
+  text layout depth (Array items) =
+    91 ∷ (items_text layout (suc depth) true items ++ (end layout (no_items items) depth ++ 93 ∷ []))
+  text layout depth (Object (make fields)) =
+    123 ∷ (fields_text layout (suc depth) true fields ++ (end layout (no_fields fields) depth ++ 125 ∷ []))
+
+  pub items_text : (layout : write-Layout) (depth : ℕ) (first : Bool) → Value-list → List ℕ
+  items_text _ _ _ Value-list-nil = []
+  items_text layout depth first (Value-list-cons item rest) =
+    before layout first depth ++ (text layout depth item ++ items_text layout depth false rest)
+
+  pub fields_text : (layout : write-Layout) (depth : ℕ) (first : Bool) → Map-pair-list → List ℕ
+  fields_text _ _ _ Map-pair-list-nil = []
+  fields_text layout depth first (Map-pair-list-cons (Map-pair-make name value) rest) =
+    before layout first depth
+      ++ (quoted name ++ (colon layout ++ (text layout depth value ++ fields_text layout depth false rest)))

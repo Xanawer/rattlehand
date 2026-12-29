@@ -1,0 +1,43 @@
+//! JSON for Rattlehand: the values, the reader and the writer are proved, and the methods that the ported code calls
+//! are in `access.rs` and `python.rs`. Its names follow `serde_json`, which FreehandR uses, and its text follows
+//! Python's `json`, which Freehand uses.
+
+#![targets("x86_64-linux")]
+
+#[macro_use]
+mod macros;
+mod access;
+mod python;
+pub mod read;
+pub mod write;
+
+pub use access::{to_value, Entry, Place, Serialize};
+pub use python::{dumps, float_repr, from_slice, from_str, prefix, Error, Result, Style};
+pub use write::Layout;
+
+/// A number, kept as its text. `python.rs` makes every one, so the text is what Python writes for that number.
+#[derive(Clone, Drop)]
+pub struct Number {
+    pub text: String,
+}
+
+/// Fields in the order in which they came. No name is there twice.
+#[derive(Clone, Drop)]
+pub struct Map {
+    pub fields: Vec<(String, Value)>,
+}
+
+#[derive(Clone, Drop)]
+pub enum Value {
+    Null,
+    Bool(bool),
+    Number(Number),
+    String(String),
+    Array(Vec<Value>),
+    Object(Map),
+}
+
+#[doc(hidden)]
+pub mod __private {
+    pub use std::vec;
+}
