@@ -63,7 +63,7 @@ fn put_escaped(out: &mut Vec<u8>, byte: u8)
 }
 
 #[never_panics]
-fn put_quoted(out: &mut Vec<u8>, text: &[u8])
+pub fn put_quoted(out: &mut Vec<u8>, text: &[u8])
     ensures { out.new ≡ out.old ++ specs.quoted text.now }
 {
     out.push(34);

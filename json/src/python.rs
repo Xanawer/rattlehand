@@ -2,7 +2,7 @@
 //! JSON. Nothing here is proved; `tests/json_parity.py` compares it with Python.
 
 use crate::read::{self, Fault, Mode, What};
-use crate::write::{write, Layout};
+use crate::write::{put_quoted, write, Layout};
 use crate::{Map, Number, Value};
 use std::fmt;
 
@@ -140,9 +140,20 @@ pub struct Style {
 pub fn dumps(value: &Value, style: Style) -> String {
     let mut out = Vec::new();
     write(value, style.layout, 0, &mut out);
+    finished(out, style.ensure_ascii)
+}
+
+/// `dumps` of a text.
+pub fn quoted(text: &str, ensure_ascii: bool) -> String {
+    let mut out = Vec::new();
+    put_quoted(&mut out, text.as_bytes());
+    finished(out, ensure_ascii)
+}
+
+fn finished(out: Vec<u8>, ensure_ascii: bool) -> String {
     let text = String::from_utf8(out).expect("the writer adds only ASCII to the texts");
     // Outside of the texts everything is ASCII, so this changes only them.
-    if style.ensure_ascii { ascii(text) } else { text }
+    if ensure_ascii { ascii(text) } else { text }
 }
 
 fn ascii(text: String) -> String {

@@ -212,6 +212,12 @@ impl PartialEq<&str> for Value {
     }
 }
 
+impl PartialEq<bool> for Value {
+    fn eq(&self, other: &bool) -> bool {
+        self.as_bool() == Some(*other)
+    }
+}
+
 /// A field's name or an item's number.
 pub trait Place {
     fn of(self, value: &Value) -> Option<&Value>;
@@ -225,6 +231,16 @@ impl Place for &str {
 
     fn of_mut(self, value: &mut Value) -> Option<&mut Value> {
         value.as_object_mut().and_then(|fields| fields.get_mut(self))
+    }
+}
+
+impl Place for &String {
+    fn of(self, value: &Value) -> Option<&Value> {
+        self.as_str().of(value)
+    }
+
+    fn of_mut(self, value: &mut Value) -> Option<&mut Value> {
+        self.as_str().of_mut(value)
     }
 }
 
@@ -259,6 +275,25 @@ impl IndexMut<&str> for Value {
     }
 }
 
+impl IndexMut<&String> for Value {
+    fn index_mut(&mut self, name: &String) -> &mut Value {
+        &mut self[name.as_str()]
+    }
+}
+
+impl Index<&str> for Map {
+    type Output = Value;
+    fn index(&self, name: &str) -> &Value {
+        self.get(name).unwrap_or(&NULL)
+    }
+}
+
+impl IndexMut<&str> for Map {
+    fn index_mut(&mut self, name: &str) -> &mut Value {
+        self.entry(name).or_insert(Value::Null)
+    }
+}
+
 pub enum Entry<'a> {
     Occupied(&'a mut Value),
     Vacant(&'a mut Map, String),
@@ -284,6 +319,10 @@ impl<'a> Entry<'a> {
 impl Map {
     pub fn new() -> Self {
         Map { fields: Vec::new() }
+    }
+
+    pub fn with_capacity(fields: usize) -> Self {
+        Map { fields: Vec::with_capacity(fields) }
     }
 
     fn place(&self, name: &str) -> Option<usize> {
@@ -390,6 +429,25 @@ impl IntoIterator for Map {
     type IntoIter = std::vec::IntoIter<(String, Value)>;
     fn into_iter(self) -> Self::IntoIter {
         self.fields.into_iter()
+    }
+}
+
+pub struct Fields<'a> {
+    rest: std::slice::Iter<'a, (String, Value)>,
+}
+
+impl<'a> Iterator for Fields<'a> {
+    type Item = (&'a String, &'a Value);
+    fn next(&mut self) -> Option<Self::Item> {
+        self.rest.next().map(|(name, value)| (name, value))
+    }
+}
+
+impl<'a> IntoIterator for &'a Map {
+    type Item = (&'a String, &'a Value);
+    type IntoIter = Fields<'a>;
+    fn into_iter(self) -> Fields<'a> {
+        Fields { rest: self.fields.iter() }
     }
 }
 
@@ -520,6 +578,12 @@ impl<T: Serialize> Serialize for Option<T> {
 }
 
 impl<T: Serialize> Serialize for Vec<T> {
+    fn value(&self) -> Value {
+        Value::Array(self.iter().map(|item| item.value()).collect())
+    }
+}
+
+impl<T: Serialize> Serialize for &[T] {
     fn value(&self) -> Value {
         Value::Array(self.iter().map(|item| item.value()).collect())
     }

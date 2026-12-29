@@ -1,0 +1,7 @@
+{
+  "name": "rattlehand_json",
+  "version": "0.1.0",
+  "crates": {
+    "rattlehand_json": {"path": ".", "deps": ["std"]}
+  }
+}

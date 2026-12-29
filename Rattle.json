@@ -2,7 +2,11 @@
   "name": "rattlehand",
   "version": "0.1.0",
   "crates": {
-    "rattlehand_json": {"path": "json", "deps": ["std"]},
-    "rattlehand_json_lines": {"path": "tools/json_lines", "deps": ["std", "rattlehand_json"]}
+    "rattlehand_json_lines": {"path": "tools/json_lines", "deps": ["std", "rattlehand_json"]},
+    "rattlehand_runtime": {"path": "runtime", "deps": ["std", "rattlehand_json"]},
+    "rattlehand_cases": {"path": "tools/cases", "deps": ["std", "rattlehand_json", "rattlehand_runtime"]}
+  },
+  "packages": {
+    "rattlehand_json": {"version": "0.1.0", "path": "json"}
   }
 }

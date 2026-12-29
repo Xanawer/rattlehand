@@ -5,9 +5,9 @@ cover code, not trademarks.
 
 | Work | Licence | Where it is used here |
 |---|---|---|
-| [Freehand](https://github.com/microsoft/FreeHand) 0.2.1, `455669e5`, Copyright (c) Microsoft Corporation | MIT ([LICENSE](LICENSE)) | `phase0/4-proof/oracle/iter_sse.py` is copied from it. The rest follows its behaviour. |
-| [FreehandR](https://github.com/Xanawer/FreehandR) 0.1.5-r2, `a8e654c`, Copyright (c) Microsoft Corporation | MIT ([LICENSE](LICENSE)) | `phase0/3-reuse/src/` |
-| [Rattle](https://github.com/rattle-foundation/rattle) 0.1.0-preview.4, `9e578227`, Copyright 2026 Anthropic PBC and Copyright 2026 Open Rattle contributors | Apache 2.0 ([text](licenses/Apache-2.0.txt)) | `phase0/2-processes/src/session.rs` is adapted from `rattle/library/std/src/process/spawn.rt`, and changed: it starts a session, always joins the output and the errors, and signals the group. |
+| [Freehand](https://github.com/microsoft/FreeHand) 0.2.1, `455669e5`, Copyright (c) Microsoft Corporation | MIT ([LICENSE](LICENSE)) | `phase0/4-proof/oracle/iter_sse.py` is copied from it. `runtime/src/imagefiles.rs` and `runtime/src/pricing.rs` are ported from it, and the rest follows its behaviour and uses its texts. |
+| [FreehandR](https://github.com/Xanawer/FreehandR) 0.1.5-r2, `a8e654c`, Copyright (c) Microsoft Corporation | MIT ([LICENSE](LICENSE)) | `phase0/3-reuse/src/`. In `runtime/src/`: `calltrace.rs`, `compaction.rs`, `images.rs`, `pricing.rs`, `progress.rs`, `shellenv.rs`, `util.rs`, `providers/`, and parts of `http.rs` and `pyjson.rs`, all changed. `tools/cases/` and `tests/provider_parity.py`, changed. |
+| [Rattle](https://github.com/rattle-foundation/rattle) 0.1.0-preview.4, `9e578227`, Copyright 2026 Anthropic PBC and Copyright 2026 Open Rattle contributors | Apache 2.0 ([text](licenses/Apache-2.0.txt)) | `phase0/2-processes/src/session.rs` and `runtime/src/session.rs` are adapted from `rattle/library/std/src/process/spawn.rt`, and changed: they start a session, take the streams from the caller or join them, and signal the group. |
 | [serde_json](https://github.com/serde-rs/json) 1.0.157 | MIT or Apache 2.0, used under Apache 2.0 ([text](licenses/Apache-2.0.txt)) | `json/src/macros.rs` and `phase0/3-reuse/stand-ins/serde_json/src/macros.rs` are copied from it. |
 
 The Rattle repository's NOTICE says: "Rattle. Copyright 2026 Anthropic PBC. This product includes software developed at
