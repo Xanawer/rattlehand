@@ -3,28 +3,38 @@
 An unofficial port of [Freehand](https://github.com/microsoft/FreeHand), Microsoft's agent harness with a single `bash`
 tool, to [Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like language with machine-checked contracts.
 
-**There is no agent here yet.** The repository holds the plan and its first phase: four experiments that decide whether
-the port is worth doing. All four pass.
+**The headless agent works, against stand-ins for the model services.** It does what Freehand's container mode does: it
+takes a task from a folder, asks a model, runs the `bash` commands that the model wants and goes on after a crash. No
+real model has been asked yet, and there are no sign-ins, no sessions and no interface: those are the next phases.
+
+A small core is proved, and the rest is tested against Freehand itself. The proved part reads the model's event stream,
+repairs tool calls, shortens output, filters environment variables, and reads and writes JSON.
 
 - [docs/PLAN.md](docs/PLAN.md): what gets ported, in which order, and what gets proved
-- [docs/PHASE0.md](docs/PHASE0.md): what the four experiments showed
+- [docs/PHASE1.md](docs/PHASE1.md): how the agent compares with Freehand, what the proofs say and what they don't
+- [docs/PHASE0.md](docs/PHASE0.md): the four experiments that came first
 
-The aim is a proved core inside a tested shell. The core takes data and returns data, and its contracts are proved. The
-shell does the input and output, and is only tested.
+**Don't give it real keys yet.** The toolchain is an unaudited preview, so until phase 2 is finished, use the program
+only in a container and with test keys. Like Freehand, it runs whatever commands the model asks for.
 
-## Run the experiments
+## Build it and run the checks
 
 You need an x86-64 Linux host with AVX2, Podman and about 5 GB of free disk, reachable over SSH as root. The toolchain
-is an unaudited preview, so it only runs in a container without a network.
+only runs in a container without a network.
 
 ```sh
 export RATTLEHAND_HOST=root@build-host
-scripts/box.sh setup      # once: builds the image
-scripts/phase0.sh         # runs all four, in about three minutes
+scripts/box.sh setup                                  # once: builds the images
+scripts/box.sh sync
+scripts/box.sh run . cargo-rattle build --release     # makes target/release/rattlehand in /var/lib/rattlehand/work
+
+export FREEHAND=path/to/FreeHand                      # a checkout of microsoft/FreeHand at 455669e5
+scripts/phase1.sh                                     # proves the core and runs every test, in about five minutes
+scripts/phase1.sh proofs mutations                    # only the proofs, which don't need Freehand
 ```
 
-Set `FREEHAND_SRC` to the `src` folder of Freehand at `455669e5` to also compare the converted transcripts with
-Freehand's own.
+`rattlehand FOLDER` works on the task in a folder that holds `task.md`, `prompt.md` and `config.json`, laid out as
+Freehand's container mode does it.
 
 ## Licence
 

@@ -1,0 +1,31 @@
+-- What a value holds is smaller than the value, so writing and dropping one ends.
+
+from Rattle.rattlehand_json.specs.Values use fields_size, items_size, map_size, size
+from Rattle.rattlehand_json.types use
+    Array, Bool as Boolean, Map, Map-pair-list, Map-pair-list-cons, Map-pair-list-nil, Map-pair-make, Map-pair-list-back, Null, Number,
+    Object, String, Value, Value-list, Value-list-back, Value-list-cons, Value-list-nil, make
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], ℕ, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?
+from std.Path use subst, sym
+
+held-item : (items : List Value) (i : ℕ) (item : Value) → get_elem? items i ≡ Some item
+    → size item < 1 + items_size (Value-list-back items)
+held-item [] i item at = absurd (grind (at))
+held-item (first ∷ rest) zero item at = grind (at)
+held-item (first ∷ rest) (suc i) item at = let later = held-item rest i item (grind (at)) in omega only later
+
+pub item_smaller : (value : Value) (items : List Value) (i : ℕ) (item : Value) → value ≡ Array (Value-list-back items)
+    → get_elem? items i ≡ Some item → size item < size value
+item_smaller value items i item is at = subst (λ whole. size item < size whole) (sym is) (held-item items i item at)
+
+held-field : (fields : List (List ℕ × Value)) (i : ℕ) (field : List ℕ × Value) → get_elem? fields i ≡ Some field
+    → size field.1 < 1 + fields_size (Map-pair-list-back fields)
+held-field [] i field at = absurd (grind (at))
+held-field (first ∷ rest) zero field at = grind (at)
+held-field (first ∷ rest) (suc i) field at = let later = held-field rest i field (grind (at)) in omega only later
+
+pub field_smaller : (map : Map) (fields : List (List ℕ × Value)) (i : ℕ) (field : List ℕ × Value)
+    → map ≡ make (Map-pair-list-back fields) → get_elem? fields i ≡ Some field → size field.1 < map_size map
+field_smaller map fields i field is at =
+    subst (λ whole. size field.1 < map_size whole) (sym is) (held-field fields i field at)

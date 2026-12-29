@@ -13,7 +13,7 @@ pub enum Layout {
     Lines,
 }
 
-#[never_panics]
+#[total]
 fn put(out: &mut Vec<u8>, text: &[u8])
     ensures { out.new ≡ out.old ++ text.now }
 {
@@ -23,7 +23,7 @@ fn put(out: &mut Vec<u8>, text: &[u8])
 }
 
 /// A digit from 0 to 15 in hex.
-#[never_panics]
+#[total]
 fn hex(digit: u8) -> u8
     requires { digit < 16 }
     ensures { result ≡ specs.hex digit }
@@ -31,7 +31,7 @@ fn hex(digit: u8) -> u8
     if digit < 10 { 48 + digit } else { 87 + digit }
 }
 
-#[never_panics]
+#[total]
 fn put_escaped(out: &mut Vec<u8>, byte: u8)
     ensures { out.new ≡ out.old ++ specs.escaped byte }
 {
@@ -62,7 +62,7 @@ fn put_escaped(out: &mut Vec<u8>, byte: u8)
     out.push(byte);
 }
 
-#[never_panics]
+#[total]
 pub fn put_quoted(out: &mut Vec<u8>, text: &[u8])
     ensures { out.new ≡ out.old ++ specs.quoted text.now }
 {
@@ -74,7 +74,7 @@ pub fn put_quoted(out: &mut Vec<u8>, text: &[u8])
 }
 
 /// A newline and `depth` spaces.
-#[never_panics]
+#[total]
 fn put_line(out: &mut Vec<u8>, depth: usize)
     ensures { out.new ≡ out.old ++ specs.line depth }
 {
@@ -87,7 +87,7 @@ fn put_line(out: &mut Vec<u8>, depth: usize)
 }
 
 /// What comes before an item: a comma, unless it is the first, and the space or the line that the layout wants.
-#[never_panics]
+#[total]
 fn put_before(out: &mut Vec<u8>, layout: Layout, first: bool, depth: usize)
     ensures { out.new ≡ out.old ++ specs.before layout first depth }
 {
@@ -106,7 +106,7 @@ fn put_before(out: &mut Vec<u8>, layout: Layout, first: bool, depth: usize)
 }
 
 /// What comes before the bracket that ends a list or an object with something in it.
-#[never_panics]
+#[total]
 fn put_end(out: &mut Vec<u8>, layout: Layout, empty: bool, depth: usize)
     ensures { out.new ≡ out.old ++ specs.end layout empty depth }
 {
@@ -118,7 +118,7 @@ fn put_end(out: &mut Vec<u8>, layout: Layout, empty: bool, depth: usize)
     }
 }
 
-#[never_panics]
+#[total]
 fn put_colon(out: &mut Vec<u8>, layout: Layout)
     ensures { out.new ≡ out.old ++ specs.colon layout }
 {
@@ -131,7 +131,10 @@ fn put_colon(out: &mut Vec<u8>, layout: Layout)
 }
 
 /// Adds the text of `value` to `out`. `depth` is how many lists and objects hold it.
+///
+/// It counts the depth in a `usize`, which only a value larger than any memory could overflow.
 pub fn write(value: &Value, layout: Layout, depth: usize, out: &mut Vec<u8>)
+    total_if { depth + specs.size value.now < 2 ^ 64 }
     ensures { out.new ≡ out.old ++ specs.text layout depth value.now }
 {
     let inside = match depth.checked_add(1) {

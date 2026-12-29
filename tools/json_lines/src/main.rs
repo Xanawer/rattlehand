@@ -1,8 +1,10 @@
 //! Lets a test drive the JSON crate. Each line of standard input is a text in hex. For a text that is JSON the answer
-//! is `v` and the value as each style writes it, and for another it is `e` and what is wrong; then comes the value that
+//! is `v` and the value as each style writes it (or `x`, if the value doesn't read back), and for another it is `e` and what is wrong; then comes the value that
 //! the text begins with and its length, or `-`. All of it is in hex.
 
-use rattlehand_json::{dumps, from_slice, prefix, Layout, Style};
+use rattlehand_json::read::read;
+use rattlehand_json::write::write;
+use rattlehand_json::{dumps, from_slice, prefix, Layout, Style, Value};
 use std::io::{self, BufRead, Write};
 
 fn digit(byte: u8) -> u8 {
@@ -32,6 +34,19 @@ const STYLES: [Style; 5] = [
     Style { layout: Layout::Lines, ensure_ascii: false },
 ];
 
+/// `read` promises that a value reads back as itself if the value meets a condition. This finds one that doesn't.
+fn reads_back(value: &Value) -> bool {
+    [Layout::Spaced, Layout::Compact, Layout::Lines].into_iter().all(|layout| {
+        let (mut text, mut again) = (Vec::new(), Vec::new());
+        write(value, layout, 0, &mut text);
+        match read(&text) {
+            Ok(same) => write(&same, layout, 0, &mut again),
+            Err(_) => return false,
+        }
+        text == again
+    })
+}
+
 fn main() {
     let input = io::stdin();
     let mut output = io::stdout();
@@ -40,7 +55,7 @@ fn main() {
         let mut out = String::new();
         match from_slice(&text) {
             Ok(value) => {
-                out.push('v');
+                out.push(if reads_back(&value) { 'v' } else { 'x' });
                 for style in STYLES {
                     out.push(' ');
                     put_hex(&mut out, &dumps(&value, style));

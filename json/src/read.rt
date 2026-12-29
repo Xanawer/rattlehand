@@ -32,6 +32,7 @@ pub struct Fault {
 
 /// A list or an object that isn't complete. The text is the name of the field whose value comes next.
 #[derive(Drop)]
+#[total]
 pub enum Frame {
     Items(Vec<Value>),
     Fields(Map, String),
@@ -56,6 +57,7 @@ pub enum Part {
 
 /// A name or a value in quotes.
 #[derive(Drop)]
+#[total]
 pub struct Chars {
     pub bytes: Vec<u8>,
     pub begun: usize,
@@ -65,6 +67,7 @@ pub struct Chars {
 }
 
 #[derive(Drop)]
+#[total]
 pub enum Mode {
     /// A value has to come.
     Start,
@@ -92,6 +95,7 @@ pub enum Mode {
 }
 
 #[derive(Drop)]
+#[total]
 pub struct State {
     pub stack: Vec<Frame>,
     pub mode: Mode,
@@ -104,12 +108,14 @@ fn blank(byte: u8) -> bool
     byte == 32 || byte == 10 || byte == 13 || byte == 9
 }
 
+#[total]
 fn fault(stack: Vec<Frame>, what: What, at: usize) -> State
     ensures { result ≡ specs.reading.fault stack what at }
 {
     State { stack, mode: Mode::Broken(Fault { what, at }) }
 }
 
+#[total]
 fn same(a: &[u8], b: &[u8]) -> bool
     ensures { result ≡ specs.reading.same a.now b.now }
 {
@@ -130,6 +136,7 @@ fn same(a: &[u8], b: &[u8]) -> bool
 }
 
 /// Sets a field. One that is there keeps its place, as in Python.
+#[total]
 fn insert(map: Map, name: String, value: Value) -> Map
     ensures { result ≡ specs.reading.insert map name value }
 {
@@ -147,6 +154,7 @@ fn insert(map: Map, name: String, value: Value) -> Map
 }
 
 /// The innermost list or object that isn't complete, and the stack without it.
+#[total]
 fn popped(stack: Vec<Frame>) -> Option<(Vec<Frame>, Frame)>
     ensures { result ≡ specs.reading.popped stack }
 {
@@ -158,6 +166,7 @@ fn popped(stack: Vec<Frame>) -> Option<(Vec<Frame>, Frame)>
 }
 
 /// Puts a complete value into what holds it.
+#[total]
 fn place(stack: Vec<Frame>, value: Value) -> State
     ensures { result ≡ specs.reading.place stack value }
 {
@@ -179,6 +188,7 @@ fn place(stack: Vec<Frame>, value: Value) -> State
 }
 
 /// The byte after a value that something holds.
+#[total]
 fn after(stack: Vec<Frame>, at: usize, byte: u8) -> State
     ensures { result ≡ specs.reading.after stack at byte }
 {
@@ -213,6 +223,7 @@ fn after(stack: Vec<Frame>, at: usize, byte: u8) -> State
 }
 
 /// The byte after a value that is complete.
+#[total]
 fn next(state: State, at: usize, byte: u8) -> State
     ensures { result ≡ specs.reading.next state at byte }
 {
@@ -230,6 +241,7 @@ fn next(state: State, at: usize, byte: u8) -> State
 }
 
 /// The byte that begins a value.
+#[total]
 fn begin(stack: Vec<Frame>, at: usize, byte: u8) -> State
     ensures { result ≡ specs.reading.begin stack at byte }
 {
@@ -291,6 +303,7 @@ fn spelling(word: u8) -> &'static [u8]
     }
 }
 
+#[total]
 fn copied(text: &[u8]) -> Vec<u8>
     ensures { result ≡ text.now }
 {
@@ -301,6 +314,7 @@ fn copied(text: &[u8]) -> Vec<u8>
     out
 }
 
+#[total]
 fn number_of(stack: Vec<Frame>, text: Vec<u8>, at: usize) -> State
     ensures { result ≡ specs.reading.number_of stack text at }
 {
@@ -310,6 +324,7 @@ fn number_of(stack: Vec<Frame>, text: Vec<u8>, at: usize) -> State
     }
 }
 
+#[total]
 fn word(stack: Vec<Frame>, word: u8, done: usize, begun: usize, byte: u8) -> State
     ensures { result ≡ specs.reading.word_byte stack word done begun byte }
 {
@@ -333,12 +348,14 @@ fn word(stack: Vec<Frame>, word: u8, done: usize, begun: usize, byte: u8) -> Sta
 }
 
 /// A `.` or an `e` without its digits isn't part of the number, so what is wrong is that byte.
+#[total]
 fn cut_short(stack: Vec<Frame>, at: usize) -> State
     ensures { result ≡ specs.reading.cut_short stack at }
 {
     if stack.len() == 0 { fault(stack, What::Extra, at) } else { fault(stack, What::NoComma, at) }
 }
 
+#[total]
 fn number(stack: Vec<Frame>, text: Vec<u8>, part: Part, begun: usize, at: usize, byte: u8) -> State
     ensures { result ≡ specs.reading.number stack text part begun at byte }
 {
@@ -459,6 +476,7 @@ fn with_unit(chars: Chars, unit: u32) -> Chars
 }
 
 /// The quote that ends a text.
+#[total]
 fn end_text(stack: Vec<Frame>, chars: Chars) -> State
     ensures { result ≡ specs.reading.end_text stack chars }
 {
@@ -481,6 +499,7 @@ fn end_text(stack: Vec<Frame>, chars: Chars) -> State
     }
 }
 
+#[total]
 fn text(stack: Vec<Frame>, chars: Chars, at: usize, byte: u8) -> State
     ensures { result ≡ specs.reading.text_byte stack chars at byte }
 {
@@ -499,6 +518,7 @@ fn text(stack: Vec<Frame>, chars: Chars, at: usize, byte: u8) -> State
 }
 
 /// The byte after a backslash.
+#[total]
 fn escape(stack: Vec<Frame>, chars: Chars, slash: usize, at: usize, byte: u8) -> State
     ensures { result ≡ specs.reading.escape stack chars slash at byte }
 {
@@ -538,6 +558,7 @@ fn hex_digit(byte: u8) -> Option<u32>
     None
 }
 
+#[total]
 fn unicode(stack: Vec<Frame>, chars: Chars, at_u: usize, count: u8, unit: u32, at: usize, byte: u8) -> State
     ensures { result ≡ specs.reading.unicode stack chars at_u count unit at byte }
 {
@@ -552,6 +573,7 @@ fn unicode(stack: Vec<Frame>, chars: Chars, at_u: usize, count: u8, unit: u32, a
     State { stack, mode: Mode::Unicode(chars, at_u, count + 1, unit) }
 }
 
+#[total]
 pub fn start() -> State
     ensures { result ≡ specs.reading.start }
 {
@@ -559,6 +581,7 @@ pub fn start() -> State
 }
 
 /// Takes in the byte at `at`.
+#[total]
 pub fn step(state: State, at: usize, byte: u8) -> State
     ensures { result ≡ specs.reading.step state at byte }
 {
@@ -621,6 +644,7 @@ pub fn step(state: State, at: usize, byte: u8) -> State
 }
 
 /// The end of the text, which is `at` bytes long.
+#[total]
 pub fn finish(state: State, at: usize) -> Result<Value, Fault>
     ensures { result ≡ specs.reading.finish state at }
 {
@@ -656,6 +680,7 @@ pub fn finish(state: State, at: usize) -> Result<Value, Fault>
 ///
 /// `back` is what matters to a caller: the text that `write` makes of a value reads back as that value, in every layout.
 /// `specs.Plain` says of which values that holds.
+#[total]
 pub fn read(text: &[u8]) -> Result<Value, Fault>
     ensures value { result ≡ specs.reading.outcome specs.reading.start 0 text.now }
     ensures back {

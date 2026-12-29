@@ -3,7 +3,7 @@
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.rattlehand_json.specs.Reading use digit, mark, same, spelling
-from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, ⊤, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌||◌, ◌∷◌, ◌≡◌
 from Rattle.rattlehand_json.types use
     Array, Bool as Boolean, Exponent, Fraction, Map, Map-pair-list, Map-pair-list-cons, Map-pair-list-nil, Map-pair-make, Mark,
     MarkSign, Null, Number, Object, Point, Sign, String, Value, Value-list, Value-list-cons, Value-list-nil, Whole, Zero, make,
@@ -64,3 +64,24 @@ abbrev mutual
   PlainFields _ Map-pair-list-nil = ⊤
   PlainFields room (Map-pair-list-cons (Map-pair-make name value) rest) =
       (is_utf8 name ≡ true) × (has_name rest name ≡ false) × Plain room value × PlainFields room rest
+
+-- How large a value is: every list, object, item and field counts.
+abbrev mutual
+  pub size : Value → ℕ
+  size Null = 0
+  size (Boolean _) = 0
+  size (Number _) = 0
+  size (String _) = 0
+  size (Array items) = 1 + items_size items
+  size (Object (make fields)) = 2 + fields_size fields
+
+  pub items_size : Value-list → ℕ
+  items_size Value-list-nil = 0
+  items_size (Value-list-cons item rest) = 1 + size item + items_size rest
+
+  pub fields_size : Map-pair-list → ℕ
+  fields_size Map-pair-list-nil = 0
+  fields_size (Map-pair-list-cons (Map-pair-make _ value) rest) = 1 + size value + fields_size rest
+
+abbrev pub map_size : Map → ℕ
+map_size (make fields) = 1 + fields_size fields

@@ -7,7 +7,12 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.rattlehand_json.crate.invariants.Rows use array-text, object-text
 from std.List use append-nil, append_assoc
 
-from Rattle.rattlehand_json.crate.needs use read-insert-returns-goal, read-read-returns-clause-back-goal
+from Rattle.rattlehand_json.crate.needs use
+    Map-impl-Drop-drop-drop-value-fields-ends-goal, read-insert-returns-goal,
+    read-read-returns-clause-back-goal,
+    Value-impl-Drop-drop-drop-value-field-0-ends-goal
+from Rattle.rattlehand_json.crate.invariants.Sizes use field_smaller, item_smaller
+from Rattle.alloc.specs.Lemmas.Global use always_ends
 from Rattle.rattlehand_json.crate.proofs.Back use reads-back
 from Rattle.rattlehand_json.crate.proofs.Steps use
     fields-made, is-utf8, not-utf8, popped-last, same-lengths, with_field-found, with_field-more
@@ -36,3 +41,18 @@ read-read-returns-clause-back known value layout is text =
           known.loop-at-test.is, known.len.ensures.value)
     in
     done ∙ ap (reading.outcome reading.start 0) text ∙ reads-back layout value is
+
+-- Dropping a value ends, since what it holds is smaller.
+pub Value-impl-Drop-drop-drop-value-field-0-ends {𝓁} : Value-impl-Drop-drop-drop-value-field-0-ends-goal {𝓁}
+Value-impl-Drop-drop-drop-value-field-0-ends known _ limit within =
+    ((λ i item at.
+        let smaller = item_smaller known.args.self known.in-Array.field-0 i item known.in-Array.is at in
+        (record {}, omega only (smaller, within))),
+      always_ends, λ _. record {})
+
+pub Map-impl-Drop-drop-drop-value-fields-ends {𝓁} : Map-impl-Drop-drop-drop-value-fields-ends-goal {𝓁}
+Map-impl-Drop-drop-drop-value-fields-ends known _ limit within =
+    ((λ i field at.
+        let smaller = field_smaller known.args.self known.fields_of-value.fields i field known.fields_of-value.is at in
+        record { lower = (record {}, omega only (smaller, within)) }),
+      always_ends, λ _. record {})

@@ -18,17 +18,20 @@ pub use write::Layout;
 
 /// A number, kept as its text. `python.rs` makes every one, so the text is what Python writes for that number.
 #[derive(Clone, Drop)]
+#[total]
 pub struct Number {
     pub text: String,
 }
 
 /// Fields in the order in which they came. No name is there twice.
-#[derive(Clone, Drop)]
+#[derive(Drop)]
+#[total]
 pub struct Map {
     pub fields: Vec<(String, Value)>,
 }
 
-#[derive(Clone, Drop)]
+#[derive(Drop)]
+#[total]
 pub enum Value {
     Null,
     Bool(bool),
@@ -36,6 +39,26 @@ pub enum Value {
     String(String),
     Array(Vec<Value>),
     Object(Map),
+}
+
+// These two are written by hand because a derived one would have to promise that it ends, as the types' `Drop` does.
+impl Clone for Map {
+    fn clone(&self) -> Map {
+        Map { fields: self.fields.clone() }
+    }
+}
+
+impl Clone for Value {
+    fn clone(&self) -> Value {
+        match self {
+            Value::Null => Value::Null,
+            Value::Bool(value) => Value::Bool(*value),
+            Value::Number(number) => Value::Number(number.clone()),
+            Value::String(text) => Value::String(text.clone()),
+            Value::Array(items) => Value::Array(items.clone()),
+            Value::Object(map) => Value::Object(map.clone()),
+        }
+    }
 }
 
 #[doc(hidden)]

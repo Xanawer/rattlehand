@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 "$here/box.sh" sync
 out=$(mktemp -d); pids=()
 for dir in "$@"; do
-  "$here/box.sh" run . sh -c "cp -r . /tmp/p && cd '/tmp/p/$dir' && cargo-rattle prove" > "$out/${dir//\//_}" 2>&1 & pids+=($!)
+  "$here/box.sh" run . sh -c "cp -r . /tmp/p && cd '/tmp/p/$dir' && cargo-rattle prove --no-cache" > "$out/${dir//\//_}" 2>&1 & pids+=($!)
 done
 status=0; i=0
 for dir in "$@"; do
