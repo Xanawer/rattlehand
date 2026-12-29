@@ -1,0 +1,1 @@
+{"name": "serde_json", "version": "0.0.1", "crates": {"serde_json": {"path": ".", "deps": ["std"]}}}

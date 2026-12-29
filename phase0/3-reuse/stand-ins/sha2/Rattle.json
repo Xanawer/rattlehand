@@ -1,0 +1,1 @@
+{"name": "sha2", "version": "0.0.1", "crates": {"sha2": {"path": ".", "deps": ["std"]}}}

@@ -1,0 +1,12 @@
+{
+  "name": "rattlehand-reuse",
+  "version": "0.0.1",
+  "crates": {
+    "rattlehand_reuse": {"path": ".", "deps": ["std", "serde_json", "sha2"]},
+    "rattlehand_reuse_lines": {"path": "lines", "deps": ["std", "serde_json", "rattlehand_reuse"]}
+  },
+  "packages": {
+    "serde_json": {"version": "0.0.1", "path": "stand-ins/serde_json"},
+    "sha2": {"version": "0.0.1", "path": "stand-ins/sha2"}
+  }
+}

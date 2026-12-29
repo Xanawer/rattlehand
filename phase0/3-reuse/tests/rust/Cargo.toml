@@ -1,0 +1,19 @@
+# The same files under rustc, with the real serde_json and sha2: `parity.py` compares the two programs.
+[package]
+name = "rattlehand_reuse"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[lib]
+path = "../../src/lib.rs"
+
+[[bin]]
+name = "rattlehand_reuse_lines"
+path = "../../lines/src/main.rs"
+
+[dependencies]
+serde_json = { version = "1.0", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "0.10"
+
+[workspace]

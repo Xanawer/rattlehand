@@ -1,8 +1,13 @@
+// Copyright 2026 Open Rattle contributors
+// Copyright 2026 Rattlehand contributors
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from Rattle's std/src/process/spawn.rt, and changed. See THIRD_PARTY_NOTICES.md.
+
 //! A program that runs in a session of its own, so that it can be ended together with everything it started.
 //!
-//! `std::process` can't do this: it has no way to call `setsid`. This follows how it starts a child
-//! (`std/src/process/spawn.rt` in Rattle's repository, Apache-2.0; see THIRD_PARTY_NOTICES.md): everything the child
-//! needs is made before the `fork`, and between the `fork` and the `execve` the child only makes system calls.
+//! `std::process` can't do this: it has no way to call `setsid`. This starts a child
+//! as it does: everything the child needs is made before the `fork`, and between the `fork` and the `execve` the child
+//! only makes system calls.
 
 use std::fs::File;
 use std::io::{self, Error, Read};
