@@ -7,8 +7,9 @@ tool, to [Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like l
 takes a task from a folder, asks a model, runs the `bash` commands that the model wants and goes on after a crash. No
 real model has been asked yet, and there are no sign-ins, no sessions and no interface: those are the next phases.
 
-A small core is proved, and the rest is tested against Freehand itself. The proved part reads the model's event stream,
-repairs tool calls, shortens output, filters environment variables, and reads and writes JSON.
+A small core is proved, and the rest is tested against Freehand itself. The proved part parses event streams, finds the
+tool calls that lack a result, shortens output, chooses which environment variables a command gets, and reads and writes
+JSON.
 
 - [docs/PLAN.md](docs/PLAN.md): what gets ported, in which order, and what gets proved
 - [docs/PHASE1.md](docs/PHASE1.md): how the agent compares with Freehand, what the proofs say and what they don't

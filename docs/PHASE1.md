@@ -19,16 +19,17 @@ Two more checks go beyond the plan:
 
 ## What is proved
 
-The core is in `core/` and in two files of `json/`. `core_check/` is a small program that calls all of it and is proved
-as a whole. The agent uses the same source files.
+The core is in `core/` and in two files of `json/`. `core_check/` is a small program that calls each part of it and is
+proved as a whole. The agent uses the same source files. What lies between them and the agent is only tested, and the
+last column names it.
 
 | Claim | What the contract says | What it leaves to tests |
 |---|---|---|
-| Event parsing | The events are those of the joined bytes, so it doesn't matter how the network splits them. | |
-| Call repair | Each tool call has a result afterwards, results are added only for calls that had none, and all items stay in order. | Finding the IDs in an item, and the text of an added result |
-| Truncation | A text within the limit is unchanged. A longer one becomes its exact first characters, the marker and its exact last ones, and together they are as many as the limit. | The marker's text |
-| Environment filter | A variable whose name matches an exclude pattern gets through only if `set` names it. The default patterns match just the names that hold KEY, SECRET or TOKEN. | Reading a pattern's text and changing names to capitals. The agent adds `FREEHAND_SESSION` after the filter, as Freehand does. |
-| JSON | What `write` makes of a value, `read` turns back into that value, in all three layouts. | That it is the same as Python's `json`, and the formatting of numbers |
+| Event parsing | `read` gives the events of the joined bytes, so it doesn't matter how the network splits them. `feed` and `finish`, which it is made of, do what the spec says. | The agent calls `feed` for each line and `finish` at the end, not `read`. So splitting the stream into lines, keeping the parser from one to the next, and decoding the bytes as text are only tested. |
+| Call repair | Each tool call has a result afterwards, results are added only for calls that had none, and all items stay in order. | Finding the IDs in an item, applying the resulting list of steps to the transcript, and the text of an added result |
+| Truncation | A text within the limit is unchanged. A longer one becomes its exact first characters, the marker and its exact last ones, and together they are as many as the limit. | The marker's text, and what a negative limit means |
+| Environment filter | A variable whose name matches an exclude pattern gets through only if `set` names it. The default patterns match just the names that hold KEY, SECRET or TOKEN. | Reading a pattern's text, changing names to capitals, the `inherit` setting, and building the variables from the places that the core chose. The agent adds `FREEHAND_SESSION` after the filter, as Freehand does. |
+| JSON | What `write` makes of a value, `read` turns back into that value, in all three layouts. | The functions around these two that the agent calls (`json/src/python.rs`). They write numbers as Python does, which can change a number's text after it is read (`1E5` becomes `100000.0`), write `\uXXXX` for text that isn't ASCII, and word the errors. |
 
 **The JSON claim has conditions**, which `json/specs/Values.antt` states as `Plain`: each number's text is a JSON number,
 `NaN` or an infinity, texts are UTF-8, no name is twice in an object, and at most 1,000 lists and objects are inside of
