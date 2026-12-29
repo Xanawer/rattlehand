@@ -1,7 +1,9 @@
 # Phase 0: what the four experiments showed
 
 Run on 2026-12-30 with Rattle Foundation 0.1.0-preview.4 (`9e578227`), in the container of
-[container/Containerfile](../container/Containerfile), on an x86-64 Linux server. `scripts/phase0.sh` repeats all of it.
+[container/Containerfile](../container/Containerfile), on an x86-64 Linux server. `scripts/phase0.sh` repeats it. Two
+comparisons need more: the one with Freehand's `convert` needs its source (`FREEHAND_SRC`), and the one with `rustc` runs
+by hand, as [shown below](#3-reuse).
 
 | Experiment | Had to show | Result |
 |---|---|---|
@@ -75,18 +77,25 @@ A proof is only as good as its contract, so two more checks:
 
 - **The contracts match Freehand.** The parser gives what Freehand's `iter_sse` gives on 60,014 streams, and the writer
   what Python's `json.dumps(ensure_ascii=False)` gives on 30,165 values.
-- **The contracts notice mistakes.** 14 versions with one mistake each, at least one for every main function, are all
-  refused.
+- **The contracts notice mistakes.** 18 versions with one mistake each, at least one for each of the 15 functions with a
+  contract, are all refused.
 
-What is *not* proved: that `write` ends (its contract leaves that open, and so does the derived `drop` of `Json`), that
-numbers are written as Python writes them (they are kept as text), and that reading JSON back gives the same value (there
-is no proved reader yet). The last one is a claim of phase 1.
+What is *not* proved:
+
+- That `write` ends. Its contract leaves that open.
+- That dropping a `Json` ends and doesn't panic. The contract of the derived `drop` allows both.
+- That the stack is large enough. Rattle's proofs never cover the stack, and `write` calls itself, so a value nested
+  deeply enough still stops the program.
+- That numbers are written as Python writes them. They are kept as text.
+- That reading JSON back gives the same value. There is no proved reader yet, and this is a claim of phase 1.
 
 ## What this changes for phase 1
 
-1. **Missing crates cost more than the dialect does.** The code itself hardly changes. In a survey of all of FreehandR
-   with `cargo-rattle try` (2,239 functions, stopped before it finished), `serde_json` alone blocked 1,065 of them, then
-   `tokio` 82, `regex` 35, `tokio_tungstenite` 31 and `clap` 21. So a full `serde_json` stand-in comes first.
+1. **Missing crates are the first obstacle.** These three files hardly changed, but they are fairly self-contained, so
+   they say little about the rest of FreehandR. A survey of all of it with `cargo-rattle try` ended before it was done:
+   of 2,239 functions, none was built in that copy and 811 were left undecided. `serde_json` alone blocked 1,065, then
+   `tokio` 82, `regex` 35, `tokio_tungstenite` 31 and `clap` 21. So a full `serde_json` stand-in comes first, and only
+   then can the share of code that carries over be measured.
 2. **Floats need care.** When two shortest forms of a float are equally near, Rattle's printer can take the odd last digit,
    where Python takes the even one. The stand-in corrects it. Without that, transcript hashes would differ from Python's.
 3. **Containers can block `kill`.** With Podman's `no-new-privileges`, Ubuntu's AppArmor profile refuses signals between

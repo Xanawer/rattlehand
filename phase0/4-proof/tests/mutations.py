@@ -1,4 +1,4 @@
-"""Breaks each proved function on purpose, in copies, and checks that `cargo-rattle prove` refuses every one.
+"""Breaks each function that has a contract on purpose, in copies, and checks that `cargo-rattle prove` refuses every one.
 
 A refusal counts only if it is an open goal: a mutation that doesn't compile would show nothing.
 Usage: python3 -I mutations.py [WORKERS]
@@ -23,6 +23,10 @@ MUTATIONS = [
     ("sse/src/lib.rt", "feed", "if byte == 10 {", "if byte == 13 {"),
     ("sse/src/lib.rt", "finish", "if let Some(event) = event {\n        return Some(event);\n    }", "if let Some(_event) = event {\n        return None;\n    }"),
     ("sse/src/lib.rt", "read", "if let Some(event) = finish(parser) {\n        events.push(event);\n    }", "let _ = finish(parser);"),
+    ("sse/src/lib.rt", "new", "Parser { line: Vec::new(), name: None, body: None }", "Parser { line: Vec::new(), name: None, body: Some(Vec::new()) }"),
+    ("json/src/lib.rt", "null", "Json::Null\n}", "Json::Bool(false)\n}"),
+    ("json/src/lib.rt", "put", "        out.push(byte);\n    }", "        out.push(byte);\n        out.push(byte);\n    }"),
+    ("json/src/lib.rt", "hex", "87 + digit", "55 + digit"),
     ("json/src/lib.rt", "put_escaped", "return put(out, &[92, 110]);", "return put(out, &[92, 114]);"),
     ("json/src/lib.rt", "put_quoted", "out.push(34);\n    for", "for"),
     ("json/src/lib.rt", "write (array)", "first = false;\n                write(item, out);", "write(item, out);"),

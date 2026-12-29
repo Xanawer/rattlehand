@@ -3,6 +3,7 @@
 # The exit status is 0 only if all pass. RATTLEHAND_HOST names the build host, as in box.sh.
 #
 # FREEHAND_SRC=DIR (the `src` folder of microsoft/FreeHand at 455669e5) lets experiment 3 compare with the original.
+# Without it, that comparison is left out, and the output says so.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 "$here/box.sh" sync
@@ -11,7 +12,7 @@ if [ -n "${FREEHAND_SRC:-}" ]; then
 fi
 out=$(mktemp -d); names=(); pids=()
 check() {  # NAME CPUS MEMORY FOLDER SCRIPT
-  BOX_CPUS=$2 BOX_MEMORY=$3 BOX_SECONDS=500 "$here/box.sh" run "phase0/$4" sh "$5" > "$out/$1" 2>&1 & pids+=($!); names+=("$1")
+  BOX_CPUS=$2 BOX_MEMORY=$3 BOX_SECONDS=500 "$here/box.sh" run "phase0/$4" bash "$5" > "$out/$1" 2>&1 & pids+=($!); names+=("$1")
 }
 check 1-build-host 1 3g 1-build-host check.sh
 check 2-processes 1 2g 2-processes check.sh

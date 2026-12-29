@@ -20,8 +20,11 @@ is an unaudited preview, so it only runs in a container without a network.
 ```sh
 export RATTLEHAND_HOST=root@build-host
 scripts/box.sh setup      # once: builds the image
-scripts/phase0.sh         # runs all four, in about two minutes
+scripts/phase0.sh         # runs all four, in about three minutes
 ```
+
+Set `FREEHAND_SRC` to the `src` folder of Freehand at `455669e5` to also compare the converted transcripts with
+Freehand's own.
 
 ## Licence
 
