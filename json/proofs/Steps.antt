@@ -1,0 +1,80 @@
+-- Facts that the reader's functions need: comparing texts, the end of a stack, setting a field, and UTF-8.
+
+use Rattle.rattlehand_json.specs.Reading as reading
+from Rattle.rattlehand_json.types use Map, Map-pair-list-back, Map-pair-list-view-back, Value, make, read-Frame
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, refl, take, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
+    ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, drop_next, take_next
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from native.List use get_elem?, length-append, set, set-eq-take-append-cons-drop, take_left
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub same-lengths : (a b : List ℕ) → length a ≢ length b → reading.same a b ≡ false
+same-lengths [] [] apart = absurd (apart refl)
+same-lengths [] (_ ∷ _) apart = refl
+same-lengths (_ ∷ _) [] apart = refl
+same-lengths (x ∷ a) (y ∷ b) apart = grind (same-lengths a b (λ is. apart (ap suc is)))
+
+pub same-self : (a : List ℕ) → reading.same a a ≡ true
+same-self [] = refl
+same-self (x ∷ a) = grind (same-self a)
+
+pub same-is : (a b : List ℕ) → reading.same a b ≡ true → a ≡ b
+same-is [] [] _ = refl
+same-is [] (_ ∷ _) never = absurd (grind (never))
+same-is (_ ∷ _) [] never = absurd (grind (never))
+same-is (x ∷ a) (y ∷ b) is-so =
+    let heads : x ≡ y = grind (is-so) in
+    let tails : reading.same a b ≡ true = grind (is-so) in
+    grind (heads, same-is a b tails)
+
+pub popped-last : (stack : List read-Frame) (x : read-Frame) → reading.popped (stack ++ x ∷ []) ≡ Some (stack, x)
+popped-last stack x =
+    let last : length (stack ++ x ∷ []) - 1 ≡ length stack = grind (length-append stack (x ∷ [])) in
+    ap (λ n. reading.with_rest (take n (stack ++ x ∷ [])) (get_elem? (stack ++ x ∷ []) n)) last
+    ∙ ap (λ rest. reading.with_rest rest (get_elem? (stack ++ x ∷ []) (length stack))) (take_left stack (x ∷ []))
+    ∙ ap (reading.with_rest stack) (at_end stack x)
+
+pub fields-made : (map : Map) (fields : List (List ℕ × Value)) → map ≡ make (Map-pair-list-back fields)
+    → reading.fields_of map ≡ fields
+fields-made map fields is = ap reading.fields_of is ∙ Map-pair-list-view-back fields
+
+-- One field more, and the name isn't there.
+pub with_field-more : (fields : List (List ℕ × Value)) (i : ℕ) (field : List ℕ × Value) (name : List ℕ) (value : Value)
+    → get_elem? fields i ≡ Some field → reading.same field.0 name ≡ false
+    → take (i + 1) fields ++ reading.with_field (drop (i + 1) fields) name value
+      ≡ take i fields ++ reading.with_field (drop i fields) name value
+with_field-more fields i field name value at other =
+    ap (λ front. front ++ reading.with_field (drop (i + 1) fields) name value) (take_next fields i at)
+    ∙ append_assoc (take i fields) (field ∷ []) _
+    ∙ ap (λ test. take i fields ++ cond test ((field.0, value) ∷ drop (i + 1) fields)
+          (field ∷ reading.with_field (drop (i + 1) fields) name value)) (sym other)
+    ∙ ap (λ back. take i fields ++ reading.with_field back name value) (sym (drop_next fields i at))
+
+pub with_field-found : (fields : List (List ℕ × Value)) (i : ℕ) (field : List ℕ × Value) (name : List ℕ) (value : Value)
+    → get_elem? fields i ≡ Some field → reading.same field.0 name ≡ true
+    → set fields i (field.0, value) ≡ take i fields ++ reading.with_field (drop i fields) name value
+with_field-found fields i field name value at found =
+    set-eq-take-append-cons-drop fields i (field.0, value) (at_bound fields i at)
+    ∙ ap (λ n. take i fields ++ (field.0, value) ∷ drop n fields) next
+    ∙ ap (λ test. take i fields ++ cond test ((field.0, value) ∷ drop (i + 1) fields)
+          (field ∷ reading.with_field (drop (i + 1) fields) name value)) (sym found)
+    ∙ ap (λ back. take i fields ++ reading.with_field back name value) (sym (drop_next fields i at))
+  where
+    next : suc i ≡ i + 1
+    next = omega
+
+pub not-utf8 : (bytes : List ℕ) → ¬ (IsUtf8 bytes) → is_utf8 bytes ≡ false
+not-utf8 bytes isnt = go (is_utf8 bytes) refl
+  where
+    go : (test : Bool) → is_utf8 bytes ≡ test → is_utf8 bytes ≡ false
+    go true is = absurd (isnt (test_out bytes is))
+    go false is = is
+
+pub is-utf8 : (bytes : List ℕ) → IsUtf8 bytes → is_utf8 bytes ≡ true
+is-utf8 bytes is = test_in is

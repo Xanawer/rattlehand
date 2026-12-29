@@ -1,0 +1,341 @@
+-- What the reader does with each byte. It mirrors `src/read.rt`, function by function; what it means for a text that the
+-- writer made is the theorem in `proofs/Back.antt`.
+
+from Prim.Native.Nat use suc, zero
+from native.List use get_elem?, get_or
+from Rattle.core.specs.Text.Str use is_utf8
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length, ltb, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌,
+    ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌, ◌||◌
+from Rattle.rattlehand_json.types use
+    After, Array, BadEscape, BadUnicode, Bool as Boolean, Broken, Colon, Control, Digits, Done, Encoding, Escape, Exponent,
+    Extra, Fields, First, FirstName, Fraction, Items, Map, Map-pair-list-back, Map-pair-list-view, Mark, MarkSign, Name,
+    NoColon, NoComma, NoName, NoValue, Null, Number, Object, OpenText, Point, Sign, Start, String, Text, TooDeep, Unicode,
+    Value, Value-list-back, Whole, Word, Zero, make, read-Chars, read-Fault, read-Frame, read-Mode, read-Part, read-State,
+    read-What
+
+abbrev pub blank : ℕ → Bool
+blank byte = eqb byte 32 || (eqb byte 10 || (eqb byte 13 || eqb byte 9))
+
+abbrev pub state : (stack : List read-Frame) (mode : read-Mode) → read-State
+state stack mode = record { stack = stack; mode = mode }
+
+abbrev pub fault : (stack : List read-Frame) (what : read-What) (at : ℕ) → read-State
+fault stack what at = state stack (Broken (record { what = what; at = at }))
+
+abbrev pub same : (a b : List ℕ) → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (x ∷ a) (y ∷ b) = eqb x y && same a b
+
+-- Sets a field. One that is there keeps its place.
+abbrev pub with_field : (fields : List (List ℕ × Value)) (name : List ℕ) (value : Value) → List (List ℕ × Value)
+with_field [] name value = (name, value) ∷ []
+with_field (field ∷ rest) name value =
+    cond (same field.0 name) ((field.0, value) ∷ rest) (field ∷ with_field rest name value)
+
+abbrev pub fields_of : Map → List (List ℕ × Value)
+fields_of (make fields) = Map-pair-list-view fields
+
+abbrev pub insert : (map : Map) (name : List ℕ) (value : Value) → Map
+insert map name value = make (Map-pair-list-back (with_field (fields_of map) name value))
+
+-- A stack without its last item, and that item.
+abbrev pub with_rest {𝓁} : {A : Type 𝓁} → List A → Option A → Option (List A × A)
+with_rest rest None = None
+with_rest rest (Some x) = Some (rest, x)
+
+abbrev pub popped {𝓁} : {A : Type 𝓁} → List A → Option (List A × A)
+popped stack = with_rest (take (length stack - 1) stack) (get_elem? stack (length stack - 1))
+
+abbrev pub place_top : (stack : List read-Frame) (top : read-Frame) (value : Value) → read-State
+place_top stack (Items items) value = state (stack ++ Items (items ++ value ∷ []) ∷ []) After
+place_top stack (Fields map name) value = state (stack ++ Fields (insert map name value) [] ∷ []) After
+
+abbrev pub place_in : (popped : Option (List read-Frame × read-Frame)) (value : Value) → read-State
+place_in None value = state [] (Done value)
+place_in (Some top) value = place_top top.0 top.1 value
+
+abbrev pub place : (stack : List read-Frame) (value : Value) → read-State
+place stack value = place_in (popped stack) value
+
+abbrev pub after_top : (stack : List read-Frame) (top : read-Frame) (at byte : ℕ) → read-State
+after_top stack (Items items) at byte =
+    cond (eqb byte 44) (state (stack ++ Items items ∷ []) Start)
+    (cond (eqb byte 93) (place stack (Array (Value-list-back items))) (fault stack NoComma at))
+after_top stack (Fields map name) at byte =
+    cond (eqb byte 44) (state (stack ++ Fields map name ∷ []) Name)
+    (cond (eqb byte 125) (place stack (Object map)) (fault stack NoComma at))
+
+abbrev pub after_in : (popped : Option (List read-Frame × read-Frame)) (at byte : ℕ) → read-State
+after_in None at byte = fault [] Extra at
+after_in (Some top) at byte = after_top top.0 top.1 at byte
+
+abbrev pub after : (stack : List read-Frame) (at byte : ℕ) → read-State
+after stack at byte = cond (blank byte) (state stack After) (after_in (popped stack) at byte)
+
+abbrev pub next_mode : (stack : List read-Frame) (mode : read-Mode) (at byte : ℕ) → read-State
+next_mode stack (Done value) at byte = cond (blank byte) (state stack (Done value)) (fault stack Extra at)
+next_mode stack After at byte = after stack at byte
+next_mode stack mode at byte = state stack mode
+
+abbrev pub next : (state : read-State) (at byte : ℕ) → read-State
+next now at byte = next_mode now.stack now.mode at byte
+
+abbrev pub chars : (bytes : List ℕ) (begun : ℕ) (is_name : Bool) (high : ℕ) → read-Chars
+chars bytes begun is_name high = record { bytes = bytes; begun = begun; is_name = is_name; high = high }
+
+abbrev pub digit : ℕ → Bool
+digit byte = leb 48 byte && leb byte 57
+
+abbrev pub begin_other : (stack : List read-Frame) (at byte : ℕ) → read-State
+begin_other stack at byte =
+    cond (eqb byte 110) (state stack (Word 0 1 at))
+    (cond (eqb byte 116) (state stack (Word 1 1 at))
+    (cond (eqb byte 102) (state stack (Word 2 1 at))
+    (cond (eqb byte 78) (state stack (Word 3 1 at))
+    (cond (eqb byte 73) (state stack (Word 4 1 at))
+      (fault stack NoValue at)))))
+
+abbrev pub begin_number : (stack : List read-Frame) (at byte : ℕ) → read-State
+begin_number stack at byte =
+    cond (eqb byte 45) (state stack (Digits (byte ∷ []) Sign at))
+    (cond (eqb byte 48) (state stack (Digits (byte ∷ []) Zero at)) (state stack (Digits (byte ∷ []) Whole at)))
+
+abbrev pub begin_holder : (stack : List read-Frame) (at byte : ℕ) → read-State
+begin_holder stack at byte =
+    cond (leb 1000 (length stack)) (fault stack TooDeep at)
+    (cond (eqb byte 91)
+      (state (stack ++ Items [] ∷ []) First)
+      (state (stack ++ Fields (make (Map-pair-list-back [])) [] ∷ []) FirstName))
+
+abbrev pub begin : (stack : List read-Frame) (at byte : ℕ) → read-State
+begin stack at byte =
+    cond (eqb byte 34) (state stack (Text (chars [] at false 0)))
+    (cond (eqb byte 91 || eqb byte 123) (begin_holder stack at byte)
+    (cond (eqb byte 45 || digit byte) (begin_number stack at byte) (begin_other stack at byte)))
+
+abbrev pub spelling : ℕ → List ℕ
+spelling word =
+    cond (eqb word 0) (110 ∷ 117 ∷ 108 ∷ 108 ∷ [])
+    (cond (eqb word 1) (116 ∷ 114 ∷ 117 ∷ 101 ∷ [])
+    (cond (eqb word 2) (102 ∷ 97 ∷ 108 ∷ 115 ∷ 101 ∷ [])
+    (cond (eqb word 3) (78 ∷ 97 ∷ 78 ∷ [])
+    (cond (eqb word 4) (73 ∷ 110 ∷ 102 ∷ 105 ∷ 110 ∷ 105 ∷ 116 ∷ 121 ∷ [])
+      (45 ∷ 73 ∷ 110 ∷ 102 ∷ 105 ∷ 110 ∷ 105 ∷ 116 ∷ 121 ∷ [])))))
+
+abbrev pub number_of : (stack : List read-Frame) (text : List ℕ) (at : ℕ) → read-State
+number_of stack text at = cond (is_utf8 text) (place stack (Number (record { text = text }))) (fault stack Encoding at)
+
+abbrev pub word_done : (stack : List read-Frame) (word begun : ℕ) → read-State
+word_done stack word begun =
+    cond (eqb word 0) (place stack Null)
+    (cond (eqb word 1) (place stack (Boolean true))
+    (cond (eqb word 2) (place stack (Boolean false)) (number_of stack (spelling word) begun)))
+
+abbrev pub word_byte : (stack : List read-Frame) (word done begun byte : ℕ) → read-State
+word_byte stack word done begun byte =
+    cond (leb (length (spelling word)) done) (fault stack NoValue begun)
+    (cond (eqb (get_or (spelling word) done 0) byte)
+      (cond (ltb (done + 1) (length (spelling word))) (state stack (Word word (done + 1) begun)) (word_done stack word begun))
+      (fault stack NoValue begun))
+
+abbrev pub is_empty {𝓁} : {A : Type 𝓁} → List A → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+abbrev pub cut_short : (stack : List read-Frame) (at : ℕ) → read-State
+cut_short stack at = cond (is_empty stack) (fault stack Extra at) (fault stack NoComma at)
+
+abbrev pub mark : ℕ → Bool
+mark byte = eqb byte 101 || eqb byte 69
+
+-- What the next byte makes of a number: more of it, nothing more, or a fault.
+pub data Turn : Type 0 where
+  More : read-Part → Turn
+  Over : Turn
+  Stop : read-State → Turn
+
+abbrev pub digits_or : (byte : ℕ) (part : read-Part) (other : Turn) → Turn
+digits_or byte part other = cond (digit byte) (More part) other
+
+abbrev pub turn : (stack : List read-Frame) (part : read-Part) (begun byte : ℕ) → Turn
+turn stack Sign begun byte =
+    cond (eqb byte 73) (Stop (state stack (Word 5 2 begun)))
+      (digits_or byte (cond (eqb byte 48) Zero Whole) (Stop (fault stack NoValue begun)))
+turn stack Zero begun byte = cond (eqb byte 46) (More Point) (cond (mark byte) (More Mark) Over)
+turn stack Whole begun byte = digits_or byte Whole (cond (eqb byte 46) (More Point) (cond (mark byte) (More Mark) Over))
+turn stack Point begun byte = digits_or byte Fraction (Stop (cut_short stack begun))
+turn stack Fraction begun byte = digits_or byte Fraction (cond (mark byte) (More Mark) Over)
+turn stack Mark begun byte =
+    digits_or byte Exponent (cond (eqb byte 43 || eqb byte 45) (More MarkSign) (Stop (cut_short stack begun)))
+turn stack MarkSign begun byte = digits_or byte Exponent (Stop (cut_short stack begun))
+turn stack Exponent begun byte = digits_or byte Exponent Over
+
+abbrev pub begun_of : (part : read-Part) (begun at : ℕ) → ℕ
+begun_of Point begun at = at
+begun_of Mark begun at = at
+begun_of Sign begun at = begun
+begun_of Zero begun at = begun
+begun_of Whole begun at = begun
+begun_of Fraction begun at = begun
+begun_of MarkSign begun at = begun
+begun_of Exponent begun at = begun
+
+abbrev pub turned : (stack : List read-Frame) (text : List ℕ) (begun at byte : ℕ) → Turn → read-State
+turned stack text begun at byte (More part) = state stack (Digits (text ++ byte ∷ []) part (begun_of part begun at))
+turned stack text begun at byte Over = next (number_of stack text begun) at byte
+turned stack text begun at byte (Stop stopped) = stopped
+
+abbrev pub number : (stack : List read-Frame) (text : List ℕ) (part : read-Part) (begun at byte : ℕ) → read-State
+number stack text part begun at byte = turned stack text begun at byte (turn stack part begun byte)
+
+-- A character as UTF-8.
+abbrev pub encoding : ℕ → List ℕ
+encoding char =
+    cond (ltb char 128) (char ∷ [])
+    (cond (ltb char 2048) ((192 + char / 64) ∷ (128 + char % 64) ∷ [])
+    (cond (ltb char 65536) ((224 + char / 4096) ∷ (128 + char / 64 % 64) ∷ (128 + char % 64) ∷ [])
+      ((240 + char / 262144 % 8) ∷ (128 + char / 4096 % 64) ∷ (128 + char / 64 % 64) ∷ (128 + char % 64) ∷ [])))
+
+abbrev pub settled : read-Chars → read-Chars
+settled now = cond (eqb now.high 0) now (chars (now.bytes ++ encoding 65533) now.begun now.is_name 0)
+
+abbrev pub second_half : (now : read-Chars) (unit : ℕ) → List ℕ
+second_half now unit =
+    cond (leb 55296 now.high && ltb now.high 56320)
+      (encoding (65536 + (now.high - 55296) * 1024 + (unit - 56320)))
+      (encoding 65533)
+
+abbrev pub with_unit : (now : read-Chars) (unit : ℕ) → read-Chars
+with_unit now unit =
+    cond (leb 56320 unit && ltb unit 57344)
+      (chars (now.bytes ++ second_half now unit) now.begun now.is_name 0)
+      (cond (leb 55296 unit && ltb unit 56320)
+        (chars (settled now).bytes now.begun now.is_name unit)
+        (chars ((settled now).bytes ++ encoding unit) now.begun now.is_name 0))
+
+abbrev pub name_top : (stack : List read-Frame) (top : read-Frame) (text : List ℕ) (begun : ℕ) → read-State
+name_top stack (Fields map _) text begun = state (stack ++ Fields map text ∷ []) Colon
+name_top stack (Items _) text begun = fault stack NoName begun
+
+abbrev pub name_in : (popped : Option (List read-Frame × read-Frame)) (text : List ℕ) (begun : ℕ) → read-State
+name_in None text begun = fault [] NoName begun
+name_in (Some top) text begun = name_top top.0 top.1 text begun
+
+abbrev pub end_text : (stack : List read-Frame) (now : read-Chars) → read-State
+end_text stack now =
+    cond (is_utf8 (settled now).bytes)
+      (cond now.is_name (name_in (popped stack) (settled now).bytes now.begun) (place stack (String (settled now).bytes)))
+      (fault stack Encoding now.begun)
+
+-- One more byte of a text.
+abbrev pub grown : (now : read-Chars) (byte : ℕ) → read-Chars
+grown now byte = chars ((settled now).bytes ++ byte ∷ []) now.begun now.is_name 0
+
+abbrev pub text_byte : (stack : List read-Frame) (now : read-Chars) (at byte : ℕ) → read-State
+text_byte stack now at byte =
+    cond (eqb byte 34) (end_text stack now)
+    (cond (eqb byte 92) (state stack (Escape now at))
+    (cond (ltb byte 32) (fault stack Control at) (state stack (Text (grown now byte)))))
+
+abbrev pub escape_of : ℕ → Option ℕ
+escape_of byte =
+    cond (eqb byte 34) (Some 34)
+    (cond (eqb byte 92) (Some 92)
+    (cond (eqb byte 47) (Some 47)
+    (cond (eqb byte 110) (Some 10)
+    (cond (eqb byte 114) (Some 13)
+    (cond (eqb byte 116) (Some 9)
+    (cond (eqb byte 98) (Some 8)
+    (cond (eqb byte 102) (Some 12) None)))))))
+
+abbrev pub escaped_by : (stack : List read-Frame) (now : read-Chars) (slash : ℕ) → Option ℕ → read-State
+escaped_by stack now slash None = fault stack BadEscape slash
+escaped_by stack now slash (Some char) = state stack (Text (grown now char))
+
+abbrev pub escape : (stack : List read-Frame) (now : read-Chars) (slash at byte : ℕ) → read-State
+escape stack now slash at byte =
+    cond (eqb byte 117) (state stack (Unicode now at 0 0)) (escaped_by stack now slash (escape_of byte))
+
+abbrev pub hex_value : ℕ → Option ℕ
+hex_value byte =
+    cond (digit byte) (Some (byte - 48))
+    (cond (leb 97 byte && leb byte 102) (Some (byte - 87))
+    (cond (leb 65 byte && leb byte 70) (Some (byte - 55)) None))
+
+abbrev pub with_digit : (stack : List read-Frame) (now : read-Chars) (at_u count unit : ℕ) → Option ℕ → read-State
+with_digit stack now at_u count unit None = fault stack BadUnicode at_u
+with_digit stack now at_u count unit (Some value) = state stack (Unicode now at_u (count + 1) (unit % 4096 * 16 + value))
+
+abbrev pub unicode : (stack : List read-Frame) (now : read-Chars) (at_u count unit at byte : ℕ) → read-State
+unicode stack now at_u count unit at byte =
+    cond (leb 4 count) (text_byte stack (with_unit now unit) at byte) (with_digit stack now at_u count unit (hex_value byte))
+
+abbrev pub start : read-State
+start = state [] Start
+
+abbrev pub name_or : (stack : List read-Frame) (at byte : ℕ) → read-State
+name_or stack at byte = cond (eqb byte 34) (state stack (Text (chars [] at true 0))) (fault stack NoName at)
+
+abbrev pub step_mode : (stack : List read-Frame) (mode : read-Mode) (at byte : ℕ) → read-State
+step_mode stack (Text now) at byte = text_byte stack now at byte
+step_mode stack Start at byte = cond (blank byte) (state stack Start) (begin stack at byte)
+step_mode stack First at byte =
+    cond (blank byte) (state stack First) (cond (eqb byte 93) (after stack at byte) (begin stack at byte))
+step_mode stack FirstName at byte =
+    cond (blank byte) (state stack FirstName) (cond (eqb byte 125) (after stack at byte) (name_or stack at byte))
+step_mode stack Name at byte = cond (blank byte) (state stack Name) (name_or stack at byte)
+step_mode stack Colon at byte =
+    cond (blank byte) (state stack Colon) (cond (eqb byte 58) (state stack Start) (fault stack NoColon at))
+step_mode stack (Escape now slash) at byte = escape stack now slash at byte
+step_mode stack (Unicode now at_u count unit) at byte = unicode stack now at_u count unit at byte
+step_mode stack (Word which done begun) at byte = word_byte stack which done begun byte
+step_mode stack (Digits text part begun) at byte = number stack text part begun at byte
+step_mode stack After at byte = after stack at byte
+step_mode stack (Done value) at byte = next_mode stack (Done value) at byte
+step_mode stack (Broken broken) at byte = state stack (Broken broken)
+
+abbrev pub step : (state : read-State) (at byte : ℕ) → read-State
+step now at byte = step_mode now.stack now.mode at byte
+
+abbrev pub err : (what : read-What) (at : ℕ) → Result Value read-Fault
+err what at = Err (record { what = what; at = at })
+
+abbrev pub finish_mode : (mode : read-Mode) (at : ℕ) → Result Value read-Fault
+finish_mode (Done value) at = Ok value
+finish_mode (Broken broken) at = Err broken
+finish_mode Start at = err NoValue at
+finish_mode First at = err NoValue at
+finish_mode FirstName at = err NoName at
+finish_mode Name at = err NoName at
+finish_mode Colon at = err NoColon at
+finish_mode After at = err NoComma at
+finish_mode (Text now) at = err OpenText now.begun
+finish_mode (Escape now _) at = err OpenText now.begun
+finish_mode (Unicode _ at_u _ _) at = err BadUnicode at_u
+finish_mode (Word _ _ begun) at = err NoValue begun
+finish_mode (Digits _ _ begun) at = err NoValue begun
+
+abbrev pub complete : (stack : List read-Frame) (text : List ℕ) (part : read-Part) (begun : ℕ) → read-State
+complete stack text Sign begun = fault stack NoValue begun
+complete stack text Point begun = cut_short stack begun
+complete stack text Mark begun = cut_short stack begun
+complete stack text MarkSign begun = cut_short stack begun
+complete stack text Zero begun = number_of stack text begun
+complete stack text Whole begun = number_of stack text begun
+complete stack text Fraction begun = number_of stack text begun
+complete stack text Exponent begun = number_of stack text begun
+
+abbrev pub settled_mode : (stack : List read-Frame) (mode : read-Mode) → read-State
+settled_mode stack (Digits text part begun) = complete stack text part begun
+settled_mode stack mode = state stack mode
+
+abbrev pub finish : (state : read-State) (at : ℕ) → Result Value read-Fault
+finish now at = finish_mode (settled_mode now.stack now.mode).mode at
+
+-- What comes of the rest of a text.
+abbrev pub outcome : (state : read-State) (at : ℕ) (rest : List ℕ) → Result Value read-Fault
+outcome now at [] = finish now at
+outcome now at (byte ∷ rest) = outcome (step now at byte) (at + 1) rest

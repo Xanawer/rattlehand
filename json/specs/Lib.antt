@@ -1,5 +1,8 @@
 -- The text of a JSON value, as Python's `json.dumps` writes it with `ensure_ascii=False`. Text is UTF-8 bytes.
 
+pub mod Reading
+pub use Rattle.rattlehand_json.specs.Reading as reading
+
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, ltb, true, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌/◌, ◌∷◌
 from Rattle.rattlehand_json.types use

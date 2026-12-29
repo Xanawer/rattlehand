@@ -58,7 +58,7 @@ pub enum Part {
 #[derive(Drop)]
 pub struct Chars {
     pub bytes: Vec<u8>,
-    pub from: usize,
+    pub begun: usize,
     pub is_name: bool,
     /// The first half of a surrogate pair, or 0.
     pub high: u32,
@@ -98,15 +98,21 @@ pub struct State {
 }
 
 #[total]
-fn blank(byte: u8) -> bool {
+fn blank(byte: u8) -> bool
+    ensures { result ≡ specs.reading.blank byte }
+{
     byte == 32 || byte == 10 || byte == 13 || byte == 9
 }
 
-fn fault(stack: Vec<Frame>, what: What, at: usize) -> State {
+fn fault(stack: Vec<Frame>, what: What, at: usize) -> State
+    ensures { result ≡ specs.reading.fault stack what at }
+{
     State { stack, mode: Mode::Broken(Fault { what, at }) }
 }
 
-fn same(a: &[u8], b: &[u8]) -> bool {
+fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.reading.same a.now b.now }
+{
     if a.len() != b.len() {
         return false;
     }
@@ -124,7 +130,9 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// Sets a field. One that is there keeps its place, as in Python.
-fn insert(map: Map, name: String, value: Value) -> Map {
+fn insert(map: Map, name: String, value: Value) -> Map
+    ensures { result ≡ specs.reading.insert map name value }
+{
     let Map { mut fields } = map;
     let mut i = 0;
     while i < fields.len() {
@@ -138,18 +146,32 @@ fn insert(map: Map, name: String, value: Value) -> Map {
     Map { fields }
 }
 
-/// Puts a complete value into what holds it.
-fn place(stack: Vec<Frame>, value: Value) -> State {
+/// The innermost list or object that isn't complete, and the stack without it.
+fn popped(stack: Vec<Frame>) -> Option<(Vec<Frame>, Frame)>
+    ensures { result ≡ specs.reading.popped stack }
+{
     let mut stack = stack;
     match stack.pop() {
-        None => State { stack, mode: Mode::Done(value) },
-        Some(Frame::Items(items)) => {
+        None => None,
+        Some(top) => Some((stack, top)),
+    }
+}
+
+/// Puts a complete value into what holds it.
+fn place(stack: Vec<Frame>, value: Value) -> State
+    ensures { result ≡ specs.reading.place stack value }
+{
+    match popped(stack) {
+        None => State { stack: Vec::new(), mode: Mode::Done(value) },
+        Some((stack, Frame::Items(items))) => {
+            let mut stack = stack;
             let mut items = items;
             items.push(value);
             stack.push(Frame::Items(items));
             State { stack, mode: Mode::After }
         }
-        Some(Frame::Fields(map, name)) => {
+        Some((stack, Frame::Fields(map, name))) => {
+            let mut stack = stack;
             stack.push(Frame::Fields(insert(map, name, value), String::new()));
             State { stack, mode: Mode::After }
         }
@@ -157,14 +179,16 @@ fn place(stack: Vec<Frame>, value: Value) -> State {
 }
 
 /// The byte after a value that something holds.
-fn after(stack: Vec<Frame>, at: usize, byte: u8) -> State {
+fn after(stack: Vec<Frame>, at: usize, byte: u8) -> State
+    ensures { result ≡ specs.reading.after stack at byte }
+{
     if blank(byte) {
         return State { stack, mode: Mode::After };
     }
-    let mut stack = stack;
-    match stack.pop() {
-        None => fault(stack, What::Extra, at),
-        Some(Frame::Items(items)) => {
+    match popped(stack) {
+        None => fault(Vec::new(), What::Extra, at),
+        Some((stack, Frame::Items(items))) => {
+            let mut stack = stack;
             if byte == 44 {
                 stack.push(Frame::Items(items));
                 return State { stack, mode: Mode::Start };
@@ -174,7 +198,8 @@ fn after(stack: Vec<Frame>, at: usize, byte: u8) -> State {
             }
             fault(stack, What::NoComma, at)
         }
-        Some(Frame::Fields(map, name)) => {
+        Some((stack, Frame::Fields(map, name))) => {
+            let mut stack = stack;
             if byte == 44 {
                 stack.push(Frame::Fields(map, name));
                 return State { stack, mode: Mode::Name };
@@ -188,7 +213,9 @@ fn after(stack: Vec<Frame>, at: usize, byte: u8) -> State {
 }
 
 /// The byte after a value that is complete.
-fn next(state: State, at: usize, byte: u8) -> State {
+fn next(state: State, at: usize, byte: u8) -> State
+    ensures { result ≡ specs.reading.next state at byte }
+{
     let State { stack, mode } = state;
     match mode {
         Mode::Done(value) => {
@@ -203,10 +230,12 @@ fn next(state: State, at: usize, byte: u8) -> State {
 }
 
 /// The byte that begins a value.
-fn begin(stack: Vec<Frame>, at: usize, byte: u8) -> State {
+fn begin(stack: Vec<Frame>, at: usize, byte: u8) -> State
+    ensures { result ≡ specs.reading.begin stack at byte }
+{
     let mut stack = stack;
     if byte == 34 {
-        return State { stack, mode: Mode::Text(Chars { bytes: Vec::new(), from: at, is_name: false, high: 0 }) };
+        return State { stack, mode: Mode::Text(Chars { bytes: Vec::new(), begun: at, is_name: false, high: 0 }) };
     }
     if byte == 91 || byte == 123 {
         if stack.len() >= DEPTH {
@@ -249,7 +278,9 @@ fn begin(stack: Vec<Frame>, at: usize, byte: u8) -> State {
 }
 
 #[total]
-fn spelling(word: u8) -> &'static [u8] {
+fn spelling(word: u8) -> &'static [u8]
+    ensures { result.now ≡ specs.reading.spelling word }
+{
     match word {
         0 => b"null",
         1 => b"true",
@@ -260,7 +291,9 @@ fn spelling(word: u8) -> &'static [u8] {
     }
 }
 
-fn copied(text: &[u8]) -> Vec<u8> {
+fn copied(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ text.now }
+{
     let mut out = Vec::new();
     for &byte in text {
         out.push(byte);
@@ -268,49 +301,57 @@ fn copied(text: &[u8]) -> Vec<u8> {
     out
 }
 
-fn number_of(stack: Vec<Frame>, text: Vec<u8>, at: usize) -> State {
+fn number_of(stack: Vec<Frame>, text: Vec<u8>, at: usize) -> State
+    ensures { result ≡ specs.reading.number_of stack text at }
+{
     match String::from_utf8(text) {
         Ok(text) => place(stack, Value::Number(Number { text })),
         Err(_) => fault(stack, What::Encoding, at),
     }
 }
 
-fn word(stack: Vec<Frame>, word: u8, done: usize, from: usize, byte: u8) -> State {
+fn word(stack: Vec<Frame>, word: u8, done: usize, begun: usize, byte: u8) -> State
+    ensures { result ≡ specs.reading.word_byte stack word done begun byte }
+{
     let wanted = spelling(word);
     if done >= wanted.len() {
-        return fault(stack, What::NoValue, from);
+        return fault(stack, What::NoValue, begun);
     }
     if wanted[done] != byte {
-        return fault(stack, What::NoValue, from);
+        return fault(stack, What::NoValue, begun);
     }
     let done = done + 1;
     if done < wanted.len() {
-        return State { stack, mode: Mode::Word(word, done, from) };
+        return State { stack, mode: Mode::Word(word, done, begun) };
     }
     match word {
         0 => place(stack, Value::Null),
         1 => place(stack, Value::Bool(true)),
         2 => place(stack, Value::Bool(false)),
-        _ => number_of(stack, copied(wanted), from),
+        _ => number_of(stack, copied(wanted), begun),
     }
 }
 
 /// A `.` or an `e` without its digits isn't part of the number, so what is wrong is that byte.
-fn cut_short(stack: Vec<Frame>, at: usize) -> State {
+fn cut_short(stack: Vec<Frame>, at: usize) -> State
+    ensures { result ≡ specs.reading.cut_short stack at }
+{
     if stack.len() == 0 { fault(stack, What::Extra, at) } else { fault(stack, What::NoComma, at) }
 }
 
-fn number(stack: Vec<Frame>, text: Vec<u8>, part: Part, from: usize, at: usize, byte: u8) -> State {
+fn number(stack: Vec<Frame>, text: Vec<u8>, part: Part, begun: usize, at: usize, byte: u8) -> State
+    ensures { result ≡ specs.reading.number stack text part begun at byte }
+{
     let digit = byte >= 48 && byte <= 57;
     let mark = byte == 101 || byte == 69;
     // What this byte makes of the number, if it goes on.
     let more = match part {
         Part::Sign => {
             if byte == 73 {
-                return State { stack, mode: Mode::Word(5, 2, from) };
+                return State { stack, mode: Mode::Word(5, 2, begun) };
             }
             if !digit {
-                return fault(stack, What::NoValue, from);
+                return fault(stack, What::NoValue, begun);
             }
             if byte == 48 { Some(Part::Zero) } else { Some(Part::Whole) }
         }
@@ -320,7 +361,7 @@ fn number(stack: Vec<Frame>, text: Vec<u8>, part: Part, from: usize, at: usize, 
         }
         Part::Point => {
             if !digit {
-                return cut_short(stack, from);
+                return cut_short(stack, begun);
             }
             Some(Part::Fraction)
         }
@@ -331,35 +372,37 @@ fn number(stack: Vec<Frame>, text: Vec<u8>, part: Part, from: usize, at: usize, 
             } else if byte == 43 || byte == 45 {
                 Some(Part::MarkSign)
             } else {
-                return cut_short(stack, from);
+                return cut_short(stack, begun);
             }
         }
         Part::MarkSign => {
             if !digit {
-                return cut_short(stack, from);
+                return cut_short(stack, begun);
             }
             Some(Part::Exponent)
         }
         Part::Exponent => if digit { Some(Part::Exponent) } else { None },
     };
     match more {
-        None => next(number_of(stack, text, from), at, byte),
+        None => next(number_of(stack, text, begun), at, byte),
         Some(part) => {
             let mut text = text;
             text.push(byte);
-            let from = match part {
+            let begun = match part {
                 Part::Point => at,
                 Part::Mark => at,
-                _ => from,
+                _ => begun,
             };
-            State { stack, mode: Mode::Digits(text, part, from) }
+            State { stack, mode: Mode::Digits(text, part, begun) }
         }
     }
 }
 
 /// Adds a character as UTF-8.
 #[total]
-fn encoded(bytes: Vec<u8>, char: u32) -> Vec<u8> {
+fn encoded(bytes: Vec<u8>, char: u32) -> Vec<u8>
+    ensures { result ≡ bytes ++ specs.reading.encoding char }
+{
     let mut bytes = bytes;
     if char < 0x80 {
         bytes.push(char as u8);
@@ -385,53 +428,62 @@ fn encoded(bytes: Vec<u8>, char: u32) -> Vec<u8> {
 
 /// Half a surrogate pair that no other half follows becomes U+FFFD. (Python keeps it.)
 #[total]
-fn settled(chars: Chars) -> Chars {
+fn settled(chars: Chars) -> Chars
+    ensures { result ≡ specs.reading.settled chars }
+{
     if chars.high == 0 {
         return chars;
     }
-    let Chars { bytes, from, is_name, high: _ } = chars;
-    Chars { bytes: encoded(bytes, 0xfffd), from, is_name, high: 0 }
+    let Chars { bytes, begun, is_name, high: _ } = chars;
+    Chars { bytes: encoded(bytes, 0xfffd), begun, is_name, high: 0 }
 }
 
 /// Takes in the character `unit`, from `\uXXXX`.
 #[total]
-fn with_unit(chars: Chars, unit: u32) -> Chars {
+fn with_unit(chars: Chars, unit: u32) -> Chars
+    ensures { result ≡ specs.reading.with_unit chars unit }
+{
     if unit >= 0xdc00 && unit < 0xe000 {
-        let Chars { bytes, from, is_name, high } = chars;
+        let Chars { bytes, begun, is_name, high } = chars;
         if high >= 0xd800 && high < 0xdc00 {
             let char = 0x10000 + (high - 0xd800) * 1024 + (unit - 0xdc00);
-            return Chars { bytes: encoded(bytes, char), from, is_name, high: 0 };
+            return Chars { bytes: encoded(bytes, char), begun, is_name, high: 0 };
         }
-        return Chars { bytes: encoded(bytes, 0xfffd), from, is_name, high: 0 };
+        return Chars { bytes: encoded(bytes, 0xfffd), begun, is_name, high: 0 };
     }
-    let Chars { bytes, from, is_name, high: _ } = settled(chars);
+    let Chars { bytes, begun, is_name, high: _ } = settled(chars);
     if unit >= 0xd800 && unit < 0xdc00 {
-        return Chars { bytes, from, is_name, high: unit };
+        return Chars { bytes, begun, is_name, high: unit };
     }
-    Chars { bytes: encoded(bytes, unit), from, is_name, high: 0 }
+    Chars { bytes: encoded(bytes, unit), begun, is_name, high: 0 }
 }
 
 /// The quote that ends a text.
-fn end_text(stack: Vec<Frame>, chars: Chars) -> State {
-    let Chars { bytes, from, is_name, high: _ } = settled(chars);
+fn end_text(stack: Vec<Frame>, chars: Chars) -> State
+    ensures { result ≡ specs.reading.end_text stack chars }
+{
+    let Chars { bytes, begun, is_name, high: _ } = settled(chars);
     let text = match String::from_utf8(bytes) {
         Ok(text) => text,
-        Err(_) => return fault(stack, What::Encoding, from),
+        Err(_) => return fault(stack, What::Encoding, begun),
     };
     if !is_name {
         return place(stack, Value::String(text));
     }
-    let mut stack = stack;
-    match stack.pop() {
-        Some(Frame::Fields(map, _)) => {
+    match popped(stack) {
+        None => fault(Vec::new(), What::NoName, begun),
+        Some((stack, Frame::Items(_))) => fault(stack, What::NoName, begun),
+        Some((stack, Frame::Fields(map, _))) => {
+            let mut stack = stack;
             stack.push(Frame::Fields(map, text));
             State { stack, mode: Mode::Colon }
         }
-        _ => fault(stack, What::NoName, from),
     }
 }
 
-fn text(stack: Vec<Frame>, chars: Chars, at: usize, byte: u8) -> State {
+fn text(stack: Vec<Frame>, chars: Chars, at: usize, byte: u8) -> State
+    ensures { result ≡ specs.reading.text_byte stack chars at byte }
+{
     if byte == 34 {
         return end_text(stack, chars);
     }
@@ -441,13 +493,15 @@ fn text(stack: Vec<Frame>, chars: Chars, at: usize, byte: u8) -> State {
     if byte < 32 {
         return fault(stack, What::Control, at);
     }
-    let Chars { mut bytes, from, is_name, high: _ } = settled(chars);
+    let Chars { mut bytes, begun, is_name, high: _ } = settled(chars);
     bytes.push(byte);
-    State { stack, mode: Mode::Text(Chars { bytes, from, is_name, high: 0 }) }
+    State { stack, mode: Mode::Text(Chars { bytes, begun, is_name, high: 0 }) }
 }
 
 /// The byte after a backslash.
-fn escape(stack: Vec<Frame>, chars: Chars, slash: usize, at: usize, byte: u8) -> State {
+fn escape(stack: Vec<Frame>, chars: Chars, slash: usize, at: usize, byte: u8) -> State
+    ensures { result ≡ specs.reading.escape stack chars slash at byte }
+{
     if byte == 117 {
         return State { stack, mode: Mode::Unicode(chars, at, 0, 0) };
     }
@@ -462,14 +516,15 @@ fn escape(stack: Vec<Frame>, chars: Chars, slash: usize, at: usize, byte: u8) ->
         102 => 12,
         _ => return fault(stack, What::BadEscape, slash),
     };
-    let Chars { mut bytes, from, is_name, high: _ } = settled(chars);
+    let Chars { mut bytes, begun, is_name, high: _ } = settled(chars);
     bytes.push(char);
-    State { stack, mode: Mode::Text(Chars { bytes, from, is_name, high: 0 }) }
+    State { stack, mode: Mode::Text(Chars { bytes, begun, is_name, high: 0 }) }
 }
 
 #[total]
 fn hex_digit(byte: u8) -> Option<u32>
-    ensures { elim result [ Some digit ↦ digit < 16 | None ↦ ⊤ ] }
+    ensures value { result ≡ specs.reading.hex_value byte }
+    ensures small { elim result [ Some digit ↦ digit < 16 | None ↦ ⊤ ] }
 {
     if byte >= 48 && byte <= 57 {
         return Some((byte - 48) as u32);
@@ -483,7 +538,9 @@ fn hex_digit(byte: u8) -> Option<u32>
     None
 }
 
-fn unicode(stack: Vec<Frame>, chars: Chars, at_u: usize, count: u8, unit: u32, at: usize, byte: u8) -> State {
+fn unicode(stack: Vec<Frame>, chars: Chars, at_u: usize, count: u8, unit: u32, at: usize, byte: u8) -> State
+    ensures { result ≡ specs.reading.unicode stack chars at_u count unit at byte }
+{
     if count >= 4 {
         return text(stack, with_unit(chars, unit), at, byte);
     }
@@ -495,12 +552,16 @@ fn unicode(stack: Vec<Frame>, chars: Chars, at_u: usize, count: u8, unit: u32, a
     State { stack, mode: Mode::Unicode(chars, at_u, count + 1, unit) }
 }
 
-pub fn start() -> State {
+pub fn start() -> State
+    ensures { result ≡ specs.reading.start }
+{
     State { stack: Vec::new(), mode: Mode::Start }
 }
 
 /// Takes in the byte at `at`.
-pub fn step(state: State, at: usize, byte: u8) -> State {
+pub fn step(state: State, at: usize, byte: u8) -> State
+    ensures { result ≡ specs.reading.step state at byte }
+{
     let State { stack, mode } = state;
     match mode {
         Mode::Text(chars) => text(stack, chars, at, byte),
@@ -527,7 +588,7 @@ pub fn step(state: State, at: usize, byte: u8) -> State {
                 return after(stack, at, byte);
             }
             if byte == 34 {
-                return State { stack, mode: Mode::Text(Chars { bytes: Vec::new(), from: at, is_name: true, high: 0 }) };
+                return State { stack, mode: Mode::Text(Chars { bytes: Vec::new(), begun: at, is_name: true, high: 0 }) };
             }
             fault(stack, What::NoName, at)
         }
@@ -536,7 +597,7 @@ pub fn step(state: State, at: usize, byte: u8) -> State {
                 return State { stack, mode: Mode::Name };
             }
             if byte == 34 {
-                return State { stack, mode: Mode::Text(Chars { bytes: Vec::new(), from: at, is_name: true, high: 0 }) };
+                return State { stack, mode: Mode::Text(Chars { bytes: Vec::new(), begun: at, is_name: true, high: 0 }) };
             }
             fault(stack, What::NoName, at)
         }
@@ -551,8 +612,8 @@ pub fn step(state: State, at: usize, byte: u8) -> State {
         }
         Mode::Escape(chars, slash) => escape(stack, chars, slash, at, byte),
         Mode::Unicode(chars, at_u, count, unit) => unicode(stack, chars, at_u, count, unit, at, byte),
-        Mode::Word(which, done, from) => word(stack, which, done, from, byte),
-        Mode::Digits(text, part, from) => number(stack, text, part, from, at, byte),
+        Mode::Word(which, done, begun) => word(stack, which, done, begun, byte),
+        Mode::Digits(text, part, begun) => number(stack, text, part, begun, at, byte),
         Mode::After => next(State { stack, mode: Mode::After }, at, byte),
         Mode::Done(value) => next(State { stack, mode: Mode::Done(value) }, at, byte),
         Mode::Broken(fault) => State { stack, mode: Mode::Broken(fault) },
@@ -560,15 +621,17 @@ pub fn step(state: State, at: usize, byte: u8) -> State {
 }
 
 /// The end of the text, which is `at` bytes long.
-pub fn finish(state: State, at: usize) -> Result<Value, Fault> {
+pub fn finish(state: State, at: usize) -> Result<Value, Fault>
+    ensures { result ≡ specs.reading.finish state at }
+{
     let State { stack, mode } = state;
     let state = match mode {
-        Mode::Digits(text, part, from) => match part {
-            Part::Sign => fault(stack, What::NoValue, from),
-            Part::Point => cut_short(stack, from),
-            Part::Mark => cut_short(stack, from),
-            Part::MarkSign => cut_short(stack, from),
-            _ => number_of(stack, text, from),
+        Mode::Digits(text, part, begun) => match part {
+            Part::Sign => fault(stack, What::NoValue, begun),
+            Part::Point => cut_short(stack, begun),
+            Part::Mark => cut_short(stack, begun),
+            Part::MarkSign => cut_short(stack, begun),
+            _ => number_of(stack, text, begun),
         },
         mode => State { stack, mode },
     };
@@ -581,16 +644,18 @@ pub fn finish(state: State, at: usize) -> Result<Value, Fault> {
         Mode::Name => Err(Fault { what: What::NoName, at }),
         Mode::Colon => Err(Fault { what: What::NoColon, at }),
         Mode::After => Err(Fault { what: What::NoComma, at }),
-        Mode::Text(chars) => Err(Fault { what: What::OpenText, at: chars.from }),
-        Mode::Escape(chars, _) => Err(Fault { what: What::OpenText, at: chars.from }),
+        Mode::Text(chars) => Err(Fault { what: What::OpenText, at: chars.begun }),
+        Mode::Escape(chars, _) => Err(Fault { what: What::OpenText, at: chars.begun }),
         Mode::Unicode(_, at_u, _, _) => Err(Fault { what: What::BadUnicode, at: at_u }),
-        Mode::Word(_, _, from) => Err(Fault { what: What::NoValue, at: from }),
-        Mode::Digits(_, _, from) => Err(Fault { what: What::NoValue, at: from }),
+        Mode::Word(_, _, begun) => Err(Fault { what: What::NoValue, at: begun }),
+        Mode::Digits(_, _, begun) => Err(Fault { what: What::NoValue, at: begun }),
     }
 }
 
 /// Reads a text that is one JSON value with nothing but space around it. A number keeps its text.
-pub fn read(text: &[u8]) -> Result<Value, Fault> {
+pub fn read(text: &[u8]) -> Result<Value, Fault>
+    ensures { result ≡ specs.reading.outcome specs.reading.start 0 text.now }
+{
     let mut state = start();
     let mut at = 0;
     while at < text.len() {

@@ -1,8 +1,21 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Steps
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.rattlehand_json.crate.invariants.Rows use array-text, object-text
 from std.List use append-nil, append_assoc
 
-pub ruleset default_tactic = (auto, append-nil, append_assoc, array-text, object-text)
+from Rattle.rattlehand_json.crate.needs use read-insert-returns-goal
+from Rattle.rattlehand_json.crate.proofs.Steps use
+    fields-made, is-utf8, not-utf8, popped-last, same-lengths, with_field-found, with_field-more
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from native.List use drop_of_length-le, take_of_length-le
+
+pub ruleset default_tactic =
+    (auto, append-nil, append_assoc, array-text, drop_next, drop_of_length-le, fields-made, is-utf8, not-utf8, object-text, popped-last,
+      same-lengths, with_field-found, with_field-more)
+
+pub read-insert-returns {𝓁} : read-insert-returns-goal {𝓁}
+read-insert-returns known =
+    grind (take_of_length-le known.fields_of-map.fields {i = known.loop-i.i}, drop_of_length-le known.fields_of-map.fields {i = known.loop-i.i}, known.loop-i.invariant)
