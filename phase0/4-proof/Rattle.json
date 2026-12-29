@@ -3,6 +3,9 @@
   "version": "0.0.1",
   "crates": {
     "rattlehand_sse": {"path": "sse", "deps": ["std"]},
+    "rattlehand_json": {"path": "json", "deps": ["std"]},
+    "rattlehand_core_check": {"path": "core_check", "deps": ["std", "rattlehand_sse", "rattlehand_json"]},
+    "rattlehand_json_lines": {"path": "json_lines", "deps": ["std", "rattlehand_json"]},
     "rattlehand_sse_lines": {"path": "sse_lines", "deps": ["std", "rattlehand_sse"]}
   }
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Proves the package in each DIR, in a container each and at the same time, on copies, so that no two runs share a
-# target folder. LINES (default 90) bounds what each prints. The exit status is 0 only if every package is proved.
+# target folder. LINES_MAX (default 90) bounds what each prints. The exit status is 0 only if every package is proved.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 "$here/box.sh" sync

@@ -1,0 +1,10 @@
+{
+  "name": "rattlehand-probe",
+  "version": "0.0.1",
+  "crates": {
+    "rattlehand_probe": {"path": ".", "deps": ["std", "rattlehand_sse"]}
+  },
+  "packages": {
+    "rattlehand": {"version": "0.0.1", "path": "../4-proof"}
+  }
+}

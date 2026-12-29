@@ -1,0 +1,37 @@
+//! A small program that calls every core crate and is proved with them. Some checks happen only for a whole program,
+//! so the core counts as proved only when this program is.
+
+#![targets("x86_64-linux")]
+
+use rattlehand_json::{Json, write};
+use rattlehand_sse::{Event, read};
+
+/// The data of each event as a JSON string, one to a line.
+fn transcript(chunks: &[Vec<u8>]) -> Vec<u8>
+    ensures { result ≡ specs.transcript chunks.now }
+{
+    let events = read(chunks);
+    let mut out = Vec::new();
+    for event in &events {
+        write(&Json::Text(event.body.clone()), &mut out);
+        out.push(10);
+    }
+    out
+}
+
+fn main() -> u8 {
+    let mut first = Vec::new();
+    first.push(100);
+    first.push(97);
+    let mut second = Vec::new();
+    second.push(116);
+    second.push(97);
+    second.push(58);
+    second.push(34);
+    let mut chunks = Vec::new();
+    chunks.push(first);
+    chunks.push(second);
+    // `da`, `ta:"` is one event, whose data is a quote, so the text is `"\""` and a newline.
+    let text = transcript(chunks.as_slice());
+    if text.as_slice() == &[34, 92, 34, 34, 10] { 0 } else { 1 }
+}

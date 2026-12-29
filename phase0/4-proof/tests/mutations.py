@@ -23,14 +23,12 @@ MUTATIONS = [
     ("sse/src/lib.rt", "feed", "if byte == 10 {", "if byte == 13 {"),
     ("sse/src/lib.rt", "finish", "if let Some(event) = event {\n        return Some(event);\n    }", "if let Some(_event) = event {\n        return None;\n    }"),
     ("sse/src/lib.rt", "read", "if let Some(event) = finish(parser) {\n        events.push(event);\n    }", "let _ = finish(parser);"),
+    ("json/src/lib.rt", "put_escaped", "return put(out, &[92, 110]);", "return put(out, &[92, 114]);"),
+    ("json/src/lib.rt", "put_quoted", "out.push(34);\n    for", "for"),
+    ("json/src/lib.rt", "write (array)", "first = false;\n                write(item, out);", "write(item, out);"),
+    ("json/src/lib.rt", "write (object)", "put(out, &[58, 32]);", "put(out, &[58]);"),
+    ("core_check/src/main.rt", "transcript", "out.push(10);", "out.push(13);"),
 ]
-if (package / "json").is_dir() and "rattlehand_json" in (package / "Rattle.json").read_text():
-    MUTATIONS += [
-        ("json/src/lib.rt", "put_escaped", "return put(out, &[92, 110]);", "return put(out, &[92, 114]);"),
-        ("json/src/lib.rt", "put_quoted", "out.push(34);\n    for", "for"),
-        ("json/src/lib.rt", "write (array)", "first = false;\n                write(item, out);", "write(item, out);"),
-        ("json/src/lib.rt", "write (object)", "put(out, &[58, 32]);", "put(out, &[58]);"),
-    ]
 
 
 def attempt(number: int) -> tuple[bool, str]:
@@ -44,7 +42,8 @@ def attempt(number: int) -> tuple[bool, str]:
             return False, f"{function}: the text to change occurs {text.count(old)} times"
         path.write_text(text.replace(old, new))
         crate = "rattlehand_" + file.split("/")[0]
-        run = subprocess.run(["cargo-rattle", "prove", "--lib"], cwd=copy, text=True, stdout=subprocess.PIPE,
+        only = ["--lib"] if file.endswith("lib.rt") else ["--bin", crate]
+        run = subprocess.run(["cargo-rattle", "prove", *only], cwd=copy, text=True, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, timeout=600)
         open_goal = re.search(r"error: `[^`]+` has goals that (its tactic doesn't prove|proofs/ doesn't answer)", run.stdout)
         refused = run.returncode != 0 and bool(open_goal) and f"Proved `{crate}`" not in run.stdout

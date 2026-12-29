@@ -2,8 +2,9 @@
 
 use Rattle.rattlehand_json.specs as specs
 from Rattle.rattlehand_json.types use
-    Json, Json-Object-pair-list, Json-Object-pair-list-cons, Json-Object-pair-list-nil, Json-Object-pair-list-view,
-    Json-Object-pair-make, Json-list, Json-list-cons, Json-list-nil, Json-list-view
+    Array, Json, Json-Object-pair-list, Json-Object-pair-list-back, Json-Object-pair-list-cons,
+    Json-Object-pair-list-nil, Json-Object-pair-list-view, Json-Object-pair-list-view-back, Json-Object-pair-make,
+    Json-list, Json-list-back, Json-list-cons, Json-list-nil, Json-list-view, Json-list-view-back, Object
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, refl, true, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌
@@ -28,3 +29,14 @@ pub fields_row-view : (first : Bool) (fields : Json-Object-pair-list)
 fields_row-view _ Json-Object-pair-list-nil = refl
 fields_row-view first (Json-Object-pair-list-cons (Json-Object-pair-make name value) rest) =
     λ i. specs.comma first ++ (specs.quoted name ++ (58 ∷ 32 ∷ (specs.text value ++ fields_row-view false rest i)))
+
+pub array-text : {value : Json} (items : List Json) → value ≡ Array (Json-list-back items)
+    → specs.text value ≡ 91 ∷ (row true items ++ 93 ∷ [])
+array-text items is =
+    ap specs.text is ∙ ap (λ inner. 91 ∷ (inner ++ 93 ∷ [])) (sym (row-view true _) ∙ ap (row true) (Json-list-view-back items))
+
+pub object-text : {value : Json} (fields : List (List ℕ × Json)) → value ≡ Object (Json-Object-pair-list-back fields)
+    → specs.text value ≡ 123 ∷ (fields_row true fields ++ 125 ∷ [])
+object-text fields is =
+    ap specs.text is ∙ ap (λ inner. 123 ∷ (inner ++ 125 ∷ []))
+      (sym (fields_row-view true _) ∙ ap (fields_row true) (Json-Object-pair-list-view-back fields))
