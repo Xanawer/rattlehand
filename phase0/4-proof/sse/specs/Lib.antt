@@ -1,0 +1,96 @@
+-- What an event stream means: `events` gives the events of a whole stream, as Freehand's `iter_sse` does.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, true, ℕ, ◌&&◌, ◌++◌, ◌∷◌
+from Rattle.rattlehand_sse.types use Event, Parser
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+-- A line without the carriage returns (13) at its end.
+abbrev pub trim : List ℕ → List ℕ
+trim [] = []
+trim (x ∷ rest) = cond (eqb x 13 && is_empty (trim rest)) [] (x ∷ trim rest)
+
+-- A value without the one space (32) that may come first.
+abbrev pub unspaced : List ℕ → List ℕ
+unspaced [] = []
+unspaced (x ∷ rest) = cond (eqb x 32) rest (x ∷ rest)
+
+-- What `line` gives the field `key`, if it is `key`, or `key`, a colon (58) and a value.
+abbrev pub field : (key line : List ℕ) → Option (List ℕ)
+field [] [] = Some []
+field [] (x ∷ rest) = cond (eqb x 58) (Some (unspaced rest)) None
+field (_ ∷ _) [] = None
+field (k ∷ key) (x ∷ rest) = cond (eqb x k) (field key rest) None
+
+-- "event" and "data".
+abbrev pub event_key : List ℕ
+event_key = 101 ∷ 118 ∷ 101 ∷ 110 ∷ 116 ∷ []
+
+abbrev pub data_key : List ℕ
+data_key = 100 ∷ 97 ∷ 116 ∷ 97 ∷ []
+
+abbrev pub state : (line : List ℕ) (name body : Option (List ℕ)) → Parser
+state line name body = record { line = line; name = name; body = body }
+
+abbrev pub fresh : Parser
+fresh = state [] None None
+
+abbrev pub pending : (name body : Option (List ℕ)) → Option Event
+pending name None = None
+pending name (Some body) = Some (record { name = name; body = body })
+
+-- The values of an event's `data:` fields are joined by newlines (10).
+abbrev pub join : Option (List ℕ) → List ℕ → List ℕ
+join None value = value
+join (Some before) value = (before ++ 10 ∷ []) ++ value
+
+abbrev pub with_data : (name body value : Option (List ℕ)) → Parser
+with_data name body None = state [] name body
+with_data name body (Some value) = state [] name (Some (join body value))
+
+abbrev pub with_event : (line : List ℕ) (name body value : Option (List ℕ)) → Parser
+with_event line name body None = with_data name body (field data_key line)
+with_event line name body (Some value) = state [] (Some value) body
+
+abbrev pub end_trimmed : (line : List ℕ) (name body : Option (List ℕ)) → Parser × Option Event
+end_trimmed [] name body = (fresh, pending name body)
+end_trimmed (x ∷ rest) name body = (with_event (x ∷ rest) name body (field event_key (x ∷ rest)), None)
+
+abbrev pub end_line : Parser → Parser × Option Event
+end_line parser = end_trimmed (trim parser.line) parser.name parser.body
+
+abbrev pub listed : Option Event → List Event
+listed None = []
+listed (Some event) = event ∷ []
+
+abbrev pub step : Parser → ℕ → Parser × Option Event
+step parser byte = cond (eqb byte 10) (end_line parser) (state (parser.line ++ byte ∷ []) parser.name parser.body, None)
+
+-- The parser after some bytes, and the events that they completed.
+abbrev pub run : Parser → List ℕ → Parser × List Event
+run parser [] = (parser, [])
+run parser (byte ∷ rest) =
+    let now = step parser byte in
+    let later = run now.0 rest in
+    (later.0, listed now.1 ++ later.1)
+
+abbrev pub or_pending : Option Event → Parser → Option Event
+or_pending (Some event) _ = Some event
+or_pending None parser = pending parser.name parser.body
+
+abbrev pub finish_line : List ℕ → Parser → Option Event
+finish_line [] parser = pending parser.name parser.body
+finish_line (_ ∷ _) parser = let last = end_line parser in or_pending last.1 last.0
+
+abbrev pub finish : Parser → Option Event
+finish parser = finish_line parser.line parser
+
+abbrev pub events : List ℕ → List Event
+events bytes = let all = run fresh bytes in all.1 ++ listed (finish all.0)
+
+abbrev pub joined : List (List ℕ) → List ℕ
+joined [] = []
+joined (chunk ∷ rest) = chunk ++ joined rest

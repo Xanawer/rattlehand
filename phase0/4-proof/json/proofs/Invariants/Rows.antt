@@ -1,0 +1,30 @@
+-- What a loop still has to write, said of a list. In a value, an array is a list of the type's own kind.
+
+use Rattle.rattlehand_json.specs as specs
+from Rattle.rattlehand_json.types use
+    Json, Json-Object-pair-list, Json-Object-pair-list-cons, Json-Object-pair-list-nil, Json-Object-pair-list-view,
+    Json-Object-pair-make, Json-list, Json-list-cons, Json-list-nil, Json-list-view
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, refl, true, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub row : (first : Bool) → List Json → List ℕ
+row _ [] = []
+row first (item ∷ rest) = specs.comma first ++ (specs.text item ++ row false rest)
+
+abbrev pub fields_row : (first : Bool) → List (List ℕ × Json) → List ℕ
+fields_row _ [] = []
+fields_row first (field ∷ rest) =
+    specs.comma first ++ (specs.quoted field.0 ++ (58 ∷ 32 ∷ (specs.text field.1 ++ fields_row false rest)))
+
+pub row-view : (first : Bool) (items : Json-list) → row first (Json-list-view items) ≡ specs.items_text first items
+row-view _ Json-list-nil = refl
+row-view first (Json-list-cons item rest) = λ i. specs.comma first ++ (specs.text item ++ row-view false rest i)
+
+pub fields_row-view : (first : Bool) (fields : Json-Object-pair-list)
+    → fields_row first (Json-Object-pair-list-view fields) ≡ specs.fields_text first fields
+fields_row-view _ Json-Object-pair-list-nil = refl
+fields_row-view first (Json-Object-pair-list-cons (Json-Object-pair-make name value) rest) =
+    λ i. specs.comma first ++ (specs.quoted name ++ (58 ∷ 32 ∷ (specs.text value ++ fields_row-view false rest i)))

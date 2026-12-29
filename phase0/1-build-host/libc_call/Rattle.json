@@ -1,0 +1,1 @@
+{"name": "libc-call", "version": "0.0.1", "crates": {"libc_call": {"path": ".", "deps": ["std"]}}}

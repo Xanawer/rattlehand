@@ -1,0 +1,121 @@
+//! A JSON value that holds itself in a `Vec` and in a `Vec` of pairs, and a writer whose contract says every byte.
+//! This is the shape that `pyjson` needs. Numbers are kept as their text.
+
+#![targets("x86_64-linux")]
+
+#[derive(Clone, Drop, PartialEq)]
+pub enum Json {
+    Null,
+    Bool(bool),
+    Number(Vec<u8>),
+    Text(Vec<u8>),
+    Array(Vec<Json>),
+    Object(Vec<(Vec<u8>, Json)>),
+}
+
+#[never_panics]
+pub fn null() -> Json
+    ensures { result ≡ types.Null }
+{
+    Json::Null
+}
+
+#[never_panics]
+fn put(out: &mut Vec<u8>, text: &[u8])
+    ensures { out.new ≡ out.old ++ text.now }
+{
+    for &byte in text {
+        out.push(byte);
+    }
+}
+
+/// A digit from 0 to 15 in hex.
+#[never_panics]
+fn hex(digit: u8) -> u8
+    requires { digit < 16 }
+    ensures { result ≡ specs.hex digit }
+{
+    if digit < 10 { 48 + digit } else { 87 + digit }
+}
+
+#[never_panics]
+fn put_escaped(out: &mut Vec<u8>, byte: u8)
+    ensures { out.new ≡ out.old ++ specs.escaped byte }
+{
+    if byte == 34 {
+        return put(out, &[92, 34]);
+    }
+    if byte == 92 {
+        return put(out, &[92, 92]);
+    }
+    if byte == 10 {
+        return put(out, &[92, 110]);
+    }
+    if byte == 13 {
+        return put(out, &[92, 114]);
+    }
+    if byte == 9 {
+        return put(out, &[92, 116]);
+    }
+    if byte == 8 {
+        return put(out, &[92, 98]);
+    }
+    if byte == 12 {
+        return put(out, &[92, 102]);
+    }
+    if byte < 32 {
+        return put(out, &[92, 117, 48, 48, hex(byte / 16), hex(byte % 16)]);
+    }
+    out.push(byte);
+}
+
+#[never_panics]
+fn put_quoted(out: &mut Vec<u8>, text: &[u8])
+    ensures { out.new ≡ out.old ++ specs.quoted text.now }
+{
+    out.push(34);
+    for &byte in text {
+        put_escaped(out, byte);
+    }
+    out.push(34);
+}
+
+/// Adds the text of `value` to `out`, as Python's `json.dumps(value, ensure_ascii=False)` writes it.
+#[never_panics]
+pub fn write(value: &Json, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.text value.now }
+{
+    match value {
+        Json::Null => put(out, &[110, 117, 108, 108]),
+        Json::Bool(true) => put(out, &[116, 114, 117, 101]),
+        Json::Bool(false) => put(out, &[102, 97, 108, 115, 101]),
+        Json::Number(digits) => put(out, digits.as_slice()),
+        Json::Text(text) => put_quoted(out, text.as_slice()),
+        Json::Array(items) => {
+            out.push(91);
+            let mut first = true;
+            for item in items {
+                if !first {
+                    put(out, &[44, 32]);
+                }
+                first = false;
+                write(item, out);
+            }
+            out.push(93);
+        }
+        Json::Object(fields) => {
+            out.push(123);
+            let mut first = true;
+            for field in fields {
+                if !first {
+                    put(out, &[44, 32]);
+                }
+                first = false;
+                put_quoted(out, field.0.as_slice());
+                put(out, &[58, 32]);
+                write(&field.1, out);
+            }
+            out.push(125);
+        }
+    }
+}

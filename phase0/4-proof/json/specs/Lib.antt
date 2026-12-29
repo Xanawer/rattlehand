@@ -1,0 +1,49 @@
+-- The text of a JSON value, as Python's `json.dumps(value, ensure_ascii=False)` writes it. Text is UTF-8 bytes.
+
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, ltb, true, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌/◌, ◌∷◌
+from Rattle.rattlehand_json.types use
+    Array, Bool as Boolean, Json, Json-Object-pair-list, Json-Object-pair-list-cons, Json-Object-pair-list-nil,
+    Json-Object-pair-make, Json-list, Json-list-cons, Json-list-nil, Null, Number, Object, Text
+
+abbrev pub hex : ℕ → ℕ
+hex digit = cond (ltb digit 10) (48 + digit) (87 + digit)
+
+abbrev pub escaped : ℕ → List ℕ
+escaped byte =
+    cond (eqb byte 34) (92 ∷ 34 ∷ [])
+    (cond (eqb byte 92) (92 ∷ 92 ∷ [])
+    (cond (eqb byte 10) (92 ∷ 110 ∷ [])
+    (cond (eqb byte 13) (92 ∷ 114 ∷ [])
+    (cond (eqb byte 9) (92 ∷ 116 ∷ [])
+    (cond (eqb byte 8) (92 ∷ 98 ∷ [])
+    (cond (eqb byte 12) (92 ∷ 102 ∷ [])
+    (cond (ltb byte 32) (92 ∷ 117 ∷ 48 ∷ 48 ∷ hex (byte / 16) ∷ hex (byte % 16) ∷ [])
+      (byte ∷ []))))))))
+
+abbrev pub escape : List ℕ → List ℕ
+escape [] = []
+escape (byte ∷ rest) = escaped byte ++ escape rest
+
+abbrev pub quoted : List ℕ → List ℕ
+quoted chars = 34 ∷ (escape chars ++ 34 ∷ [])
+
+abbrev pub comma : (first : Bool) → List ℕ
+comma first = cond first [] (44 ∷ 32 ∷ [])
+
+abbrev mutual
+  pub text : Json → List ℕ
+  text Null = 110 ∷ 117 ∷ 108 ∷ 108 ∷ []
+  text (Boolean value) = cond value (116 ∷ 114 ∷ 117 ∷ 101 ∷ []) (102 ∷ 97 ∷ 108 ∷ 115 ∷ 101 ∷ [])
+  text (Number digits) = digits
+  text (Text chars) = quoted chars
+  text (Array items) = 91 ∷ (items_text true items ++ 93 ∷ [])
+  text (Object fields) = 123 ∷ (fields_text true fields ++ 125 ∷ [])
+
+  pub items_text : (first : Bool) → Json-list → List ℕ
+  items_text _ Json-list-nil = []
+  items_text first (Json-list-cons item rest) = comma first ++ (text item ++ items_text false rest)
+
+  pub fields_text : (first : Bool) → Json-Object-pair-list → List ℕ
+  fields_text _ Json-Object-pair-list-nil = []
+  fields_text first (Json-Object-pair-list-cons (Json-Object-pair-make name value) rest) =
+    comma first ++ (quoted name ++ (58 ∷ 32 ∷ (text value ++ fields_text false rest)))

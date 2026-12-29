@@ -1,0 +1,10 @@
+# Rattlehand's build container: the community Rattle toolchain (full image, with the proof kit), pinned by digest,
+# plus the C compiler that cargo-rattle needs to link libc, and curl, which Rattlehand runs for HTTPS.
+FROM ghcr.io/rattle-foundation/rattle@sha256:b9c6c41e3c2cd8c9cf4f6c976093dddb3fe45424bbea96e25b3802a5029024ec
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends gcc libc6-dev curl ca-certificates openssl procps \
+ && rm -rf /var/lib/apt/lists/* \
+ && install -d -m 0777 /work
+USER 10001:10001
+WORKDIR /work

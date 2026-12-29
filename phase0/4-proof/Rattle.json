@@ -1,0 +1,8 @@
+{
+  "name": "rattlehand",
+  "version": "0.0.1",
+  "crates": {
+    "rattlehand_sse": {"path": "sse", "deps": ["std"]},
+    "rattlehand_sse_lines": {"path": "sse_lines", "deps": ["std", "rattlehand_sse"]}
+  }
+}

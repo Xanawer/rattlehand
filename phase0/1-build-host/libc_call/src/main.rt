@@ -1,0 +1,14 @@
+//! Calls two functions of libc, which only links if the container has a C compiler.
+
+use std::ffi::c_int;
+
+unsafe extern "C" {
+    safe fn getpid() -> c_int;
+    safe fn isatty(descriptor: c_int) -> c_int;
+}
+
+#[unconfined]
+#[partial]
+fn main() {
+    println!("pid is positive: {}, stdin is a terminal: {}", getpid() > 0, isatty(0) != 0);
+}

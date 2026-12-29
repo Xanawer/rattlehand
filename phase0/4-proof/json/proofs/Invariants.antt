@@ -1,0 +1,29 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+pub mod Rows
+
+from Rattle.rattlehand_json.crate.given use put-given, put_quoted-given, write-given
+from Rattle.rattlehand_json.crate.invariants.Rows use fields_row, row
+use Rattle.rattlehand_json.specs as specs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, refl, true, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub put {𝓁} : put-given {𝓁, _}
+put = record { loop-byte = λ now. now.out.old ++ now.byte-iterator ≡ now.args.out.old ++ now.text.now; }
+
+abbrev pub put_quoted {𝓁} : put_quoted-given {𝓁, _}
+put_quoted = record {
+  loop-byte = λ now.
+    now.out.old ++ (specs.escape now.byte-iterator ++ 34 ∷ []) ≡ now.args.out.old ++ specs.quoted now.text.now;
+}
+
+abbrev pub write {𝓁} : write-given {𝓁, _}
+write = record {
+  loop-item = λ now.
+    now.out.old ++ (row now.first now.item-iterator ++ 93 ∷ []) ≡ now.args.out.old ++ specs.text now.args.value.now;
+  loop-field = λ now.
+    now.out.old ++ (fields_row now.first now.field-iterator ++ 125 ∷ []) ≡ now.args.out.old ++ specs.text now.args.value.now;
+}
